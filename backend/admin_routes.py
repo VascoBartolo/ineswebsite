@@ -569,9 +569,13 @@ def payment_link(reference):
     if not booking or booking.status != "aguarda_pagamento" or booking.payment_status != "pending":
         return jsonify({"error": "not_found"}), 404
     try:
-        return jsonify({"url": payments.checkout_url(booking)})
+        url = payments.checkout_url(booking)
     except stripe.StripeError as e:
         return jsonify({"error": "payment_error", "message": str(e)}), 502
+    # An expired Checkout has no URL (a converted link still waiting for its reminder).
+    if not url:
+        return jsonify({"error": "link_expired"}), 410
+    return jsonify({"url": url})
 
 
 @admin_bp.route("/bookings/<reference>", methods=["DELETE"])
