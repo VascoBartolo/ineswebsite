@@ -12,6 +12,7 @@ from decimal import Decimal
 import pytz
 import stripe
 
+import auth
 import calendar_service
 import legal
 from models import utcnow
@@ -27,13 +28,10 @@ SLOT_HOLD = timedelta(minutes=35)
 # Confirmation deadline when Stripe gives none (PayPal, MB WAY). Below the
 # shortest card hold, so one rule fits every method.
 CONFIRM_WINDOW = timedelta(days=5)
-# A payment link the nutritionist sends for a booking she created. 24h is
-# Stripe's maximum Checkout lifetime; the hold again outlasts it.
-LINK_LIFETIME = timedelta(hours=23, minutes=55)
-LINK_HOLD = timedelta(hours=24)
 
-# Deadline rules for admin payment links (payment_link=True): pay by 48h before
-# the consultation, but always with at least 24h to pay (capped at the start).
+# Deadline rules for a payment link the nutritionist sends (payment_link=True):
+# pay by 48h before the consultation, but always with at least 24h to pay (capped
+# at the start). The link itself never expires; each click opens a fresh Checkout.
 PAY_DEADLINE_BEFORE = timedelta(hours=48)
 PAY_MIN_WINDOW = timedelta(hours=24)
 PAY_REMINDER_LEAD = timedelta(hours=24)
@@ -63,23 +61,22 @@ def _euros(cents):
 def create_checkout(booking, admin_link=False):
     """Open a Checkout Session for a booking already in aguarda_pagamento.
 
-    admin_link: a booking the nutritionist created herself, so it is charged at
-    once and confirmed on payment, with no approval step."""
+    admin_link: a booking the nutritionist created herself (opened from its pay
+    link), so it is charged at once and confirmed on payment, with no approval step."""
     if admin_link:
-        lifetime, hold = LINK_LIFETIME, LINK_HOLD
+        due = pytz.utc.localize(booking.hold_expires_at).astimezone(pytz.timezone(calendar_service.TIMEZONE))
         extra = {
             "metadata": {"admin_link": "1"},
             "consent_collection": {"terms_of_service": "required"},
             "custom_text": {"submit": {"message": (
                 f"O pagamento confirma a consulta {booking.reference} de "
                 f"{booking.slot_date.strftime('%d/%m/%Y')} às {booking.slot_time.strftime('%H:%M')} "
-                "(hora dos Açores). Este link é válido durante 24 horas; se não for pago até lá, "
-                "o horário é libertado.")}},
+                f"(hora dos Açores). Prazo de pagamento: {due:%d/%m/%Y} às {due:%H:%M}; "
+                "se não for pago até lá, o horário é libertado.")}},
         }
-        # No cancel_url, so no back button: returning would abandon (cancel) the booking.
+        # No cancel_url: leaving Checkout keeps the booking, and the link still works.
         result = "confirmado"
     else:
-        lifetime, hold = CHECKOUT_LIFETIME, SLOT_HOLD
         extra = {"payment_method_options": {
             "card": {"capture_method": "manual"},
             "paypal": {"capture_method": "manual"},
@@ -102,14 +99,30 @@ def create_checkout(booking, admin_link=False):
         customer_email=booking.email,
         client_reference_id=booking.reference,
         locale="pt",
-        expires_at=int(time.time() + lifetime.total_seconds()),
+        expires_at=int(time.time() + CHECKOUT_LIFETIME.total_seconds()),
         success_url=f"{SITE_URL}/marcar-consulta?pagamento={result}&ref={booking.reference}",
         **extra,
     )
     booking.stripe_session_id = session.id
     booking.payment_status = "pending"
-    booking.hold_expires_at = utcnow() + hold
+    if not admin_link:  # an admin link stays held until its payment deadline
+        booking.hold_expires_at = utcnow() + SLOT_HOLD
     return session
+
+
+def start_link(booking, now=None):
+    """Put an unpaid admin payment link on its deadline (when created, or rescheduled)."""
+    now = now or utcnow()
+    booking.payment_link = True
+    booking.payment_status = "pending"
+    booking.hold_expires_at = link_deadline(booking, now)
+    booking.reminder_due_at = reminder_due(booking.hold_expires_at, now)
+
+
+def pay_url(booking):
+    """The link the client pays from; only its current version works."""
+    token = auth.sign_pay_link(booking.reference, booking.pay_link_version or 0)
+    return f"{SITE_URL}/api/bookings/pay?token={token}"
 
 
 def checkout_url(booking):
@@ -122,12 +135,24 @@ def is_admin_link(session):
     return getattr(getattr(session, "metadata", None), "admin_link", None) == "1"
 
 
-def expire_checkout(booking):
-    """Close an unpaid Checkout. False when Stripe refuses (it was paid after all,
-    and the webhook will record it)."""
+def close_checkout(booking):
+    """Expire the booking's Checkout, if it has one. False when it was paid after
+    all (the webhook records it); one that had already expired counts as closed."""
+    if not booking.stripe_session_id:
+        return True
     try:
         stripe.checkout.Session.expire(booking.stripe_session_id)
     except stripe.StripeError:
+        try:
+            return stripe.checkout.Session.retrieve(booking.stripe_session_id).status == "expired"
+        except stripe.StripeError:
+            return False
+    return True
+
+
+def expire_checkout(booking):
+    """Close an unpaid Checkout for good. False when it was paid after all."""
+    if not close_checkout(booking):
         return False
     booking.payment_status = "expired"
     booking.hold_expires_at = None

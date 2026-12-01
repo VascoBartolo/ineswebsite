@@ -581,7 +581,11 @@ export default function BookingPage() {
           >
             <div className="success-check" aria-hidden="true">✓</div>
             <h2 className="success-title">Consulta Marcada!</h2>
-            <p className="success-subtitle">Receberá uma confirmação no seu email em breve.</p>
+            <p className="success-subtitle">
+              {confirmedBooking.regime?.toLowerCase() === 'online'
+                ? 'Receberá uma confirmação no seu email em breve.'
+                : 'Guarde esta referência. A nutricionista irá contactá-lo(a) para confirmar a consulta.'}
+            </p>
 
             <div className="success-ref-box">
               <span className="success-ref-label">Referência da consulta</span>

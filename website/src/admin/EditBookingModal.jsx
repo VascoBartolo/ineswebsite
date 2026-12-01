@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { adminApi } from './adminApi';
 import { useDialogFocus } from './useDialogFocus';
 import { CLINICS, CONSULTATION_TYPE_GROUPS, ALL_CONSULTATION_TYPE_IDS } from '../constants/booking';
+import { whatsappUrl, payMessage, fmtPracticeDateTime } from '../utils/whatsapp';
 
 const FIELDS = [
   ['nome', 'Nome', 'text'], ['email', 'Email', 'email'], ['contacto', 'Contacto', 'text'],
@@ -75,10 +76,36 @@ export default function EditBookingModal({ booking, create = false, locations = 
   const [askSend, setAskSend] = useState(false);
   const [payLink, setPayLink] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
+  const [linkBooking, setLinkBooking] = useState(booking);
   const [copied, setCopied] = useState(false);
+  const [reissued, setReissued] = useState('');
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkMsg, setLinkMsg] = useState('');
   const withLink = create && payLink && form.regime === 'online';
+  const presencial = form.regime !== 'online';
+  const unpaidLink = !create && booking.payment_link && booking.status === 'aguarda_pagamento';
   // Once the link exists the booking is saved, so any close must refresh the list.
-  const close = linkUrl ? onSaved : onClose;
+  const close = linkUrl || reissued ? onSaved : onClose;
+
+  const copy = async (url) => {
+    try { await navigator.clipboard.writeText(url); setCopied(true); } catch { /* the field stays selectable */ }
+  };
+  const openWhatsApp = (url) => window.open(whatsappUrl(form.contacto, payMessage(linkBooking, url)), '_blank', 'noopener');
+  const reissue = async () => {
+    setLinkBusy(true); setLinkMsg(''); setCopied(false);
+    try {
+      const res = await adminApi.newPaymentLink(booking.reference);
+      setReissued(res.url); setLinkBooking(res.booking);
+    } catch (e) {
+      setLinkMsg(e?.body?.error === 'already_paid' ? 'O cliente acabou de pagar: não é preciso um novo link.' : 'Não foi possível gerar um novo link.');
+    } finally { setLinkBusy(false); }
+  };
+  const emailLink = async () => {
+    setLinkBusy(true); setLinkMsg('');
+    try { await adminApi.emailPaymentLink(booking.reference); setLinkMsg('Email enviado ao cliente.'); }
+    catch { setLinkMsg('Não foi possível enviar o email.'); }
+    finally { setLinkBusy(false); }
+  };
   const set = (k) => (e) => setForm((f) => {
     const next = { ...f, [k]: e.target.value };
     // Only a new booking is priced automatically; an existing one keeps what was agreed.
@@ -125,7 +152,7 @@ export default function EditBookingModal({ booking, create = false, locations = 
       if (create) {
         const res = await adminApi.createBooking(payload);
         // Keep the modal open so she can copy the link to send it.
-        if (res.payment_url) { setLinkUrl(res.payment_url); setBusy(false); return; }
+        if (res.payment_url) { setLinkUrl(res.payment_url); setLinkBooking(res.booking); setBusy(false); return; }
       } else await adminApi.editBooking(booking.reference, payload);
       onSaved();
     } catch (e) {
@@ -189,6 +216,8 @@ export default function EditBookingModal({ booking, create = false, locations = 
             </select></div>
           {!withLink && <div className="fld"><label htmlFor="em-status">Estado</label>
             <select id="em-status" value={form.status} onChange={set('status')}>
+              {/* Only a booking already awaiting payment can keep that status: it needs a payment link. */}
+              {booking?.status === 'aguarda_pagamento' && <option value="aguarda_pagamento">A aguardar pagamento</option>}
               <option value="pendente">Pendente</option><option value="confirmado">Confirmado</option><option value="revisao">Necessita Alteração</option><option value="cancelado">Cancelado</option>
             </select></div>}
         </div>
@@ -196,11 +225,11 @@ export default function EditBookingModal({ booking, create = false, locations = 
           <label htmlFor="em-paylink" className={`modal-option${payLink ? ' on' : ''}`}>
             <input id="em-paylink" type="checkbox" checked={payLink} onChange={(e) => setPayLink(e.target.checked)} disabled={busy || !!linkUrl} />
             <strong>Criar link de pagamento</strong>
-            <span className="sub">A consulta só fica confirmada após o pagamento. Se não for paga em 24h, é cancelada e o horário libertado.</span>
+            <span className="sub">A consulta só fica confirmada após o pagamento. O link não expira: o cliente pode pagar até 48h antes da consulta (com pelo menos 24h para pagar) e recebe um lembrete 72h antes. Se não pagar a tempo, a marcação é cancelada e o horário libertado.</span>
           </label>
         )}
-        {form.regime !== 'online' ? (
-          <p className="modal-note">Pagamento presencial (não registado na app).</p>
+        {presencial ? (
+          <p className="modal-note">Pagamento presencial (não registado na app). O cliente não recebe emails: contacte-o diretamente.</p>
         ) : booking?.payment_status === 'paid' ? (
           <p className="modal-note"><strong>Pago via Stripe.</strong></p>
         ) : !withLink && (
@@ -213,17 +242,44 @@ export default function EditBookingModal({ booking, create = false, locations = 
         {booking?.payment_status === 'authorized' && (
           <p className="modal-note">Pagamento cativo: ao guardar como <strong>Confirmado</strong>, o valor é cobrado ao cliente.</p>
         )}
+        {unpaidLink && (
+          <div className="modal-option paylink">
+            <strong>Link de pagamento</strong>
+            <span className="sub">
+              Prazo: {fmtPracticeDateTime(linkBooking.pay_deadline)} (hora dos Açores).
+              {linkBooking.pay_clicked_at && ` O cliente clicou em pagar a ${fmtPracticeDateTime(linkBooking.pay_clicked_at)}.`}
+            </span>
+            {reissued ? (
+              <>
+                <span className="sub"><strong>Novo link gerado: o link anterior deixou de funcionar.</strong> O prazo de pagamento mantém-se.</span>
+                <input aria-label="Novo link de pagamento" readOnly value={reissued} style={{ width: '100%' }} onFocus={(e) => e.target.select()} />
+                <div className="modal-actions">
+                  <button type="button" className="btn-ghost" onClick={() => copy(reissued)}>{copied ? 'Copiado ✓' : 'Copiar link'}</button>
+                  <button type="button" className="btn-ghost" onClick={() => openWhatsApp(reissued)}>WhatsApp</button>
+                  <button type="button" className="btn-ghost" onClick={emailLink} disabled={linkBusy}>Enviar por email</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <span className="sub">Se o link não estiver a funcionar, gere um novo: o link anterior deixa de funcionar e o prazo de pagamento mantém-se.</span>
+                <div className="modal-actions">
+                  <button type="button" className="btn-ghost" onClick={reissue} disabled={linkBusy}>{linkBusy ? 'A gerar…' : 'Gerar novo link'}</button>
+                </div>
+              </>
+            )}
+            {linkMsg && <span className="sub" role="status">{linkMsg}</span>}
+          </div>
+        )}
         </div>
         <div className="modal-foot">
         {err && <p className="modal-err" role="alert">{err}</p>}
         {linkUrl ? (
           <>
-            <p className="modal-note">Marcação criada, a aguardar pagamento. Envie este link ao cliente (válido 24h):</p>
+            <p className="modal-note">Marcação criada, a aguardar pagamento. Envie este link ao cliente (pode pagar até {fmtPracticeDateTime(linkBooking.pay_deadline)}):</p>
             <input aria-label="Link de pagamento" readOnly value={linkUrl} style={{ width: '100%' }} onFocus={(e) => e.target.select()} />
             <div className="modal-actions">
-              <button className="btn-ghost" onClick={async () => {
-                try { await navigator.clipboard.writeText(linkUrl); setCopied(true); } catch { /* the field stays selectable */ }
-              }}>{copied ? 'Copiado ✓' : 'Copiar link'}</button>
+              <button className="btn-ghost" onClick={() => copy(linkUrl)}>{copied ? 'Copiado ✓' : 'Copiar link'}</button>
+              <button className="btn-ghost" onClick={() => openWhatsApp(linkUrl)}>WhatsApp</button>
               <button className="btn-red" onClick={onSaved}>Fechar</button>
             </div>
           </>
@@ -241,7 +297,9 @@ export default function EditBookingModal({ booking, create = false, locations = 
               {!create && booking.refundable > 0 && onRefund && (
                 <button className="btn-ghost" onClick={onRefund} disabled={busy}>Reembolsar</button>
               )}
-              <button className="btn-red" onClick={() => setAskSend(true)} disabled={busy}>{create ? 'Criar' : 'Guardar'}</button>
+              {/* Presencial clients get no emails, so there is nothing to ask. */}
+              <button className="btn-red" onClick={() => (presencial ? save(false) : setAskSend(true))} disabled={busy}>
+                {busy ? 'A guardar…' : create ? 'Criar' : 'Guardar'}</button>
             </div>
           </>
         ) : (

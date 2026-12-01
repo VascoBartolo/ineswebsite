@@ -77,12 +77,15 @@ def test_abandon_ignores_converted_links(client, app, monkeypatch, fake_stripe):
         assert Booking.query.one().status == "aguarda_pagamento"
 
 
-def test_copy_link_of_expired_checkout_is_gone_not_null(client, app, monkeypatch, fake_stripe):
+def test_copy_link_gives_the_pay_link_or_410_for_an_expired_old_checkout(client, app, monkeypatch, fake_stripe):
     monkeypatch.setattr(payments.stripe.checkout.Session, "retrieve", lambda sid: NS(url=None))
     with app.app_context():
         _unpaid_link(reference="IB-NEW", payment_link=True)
+        _unpaid_link(reference="IB-OLD", stripe_session_id="cs_old", slot_time=time(18, 0))
     _auth(client)
-    assert client.get("/api/admin/bookings/IB-NEW/payment-link").status_code == 410
+    r = client.get("/api/admin/bookings/IB-NEW/payment-link")
+    assert r.status_code == 200 and "/api/bookings/pay?token=" in r.get_json()["url"]
+    assert client.get("/api/admin/bookings/IB-OLD/payment-link").status_code == 410
 
 
 # ---- convert_sent_links.py ----

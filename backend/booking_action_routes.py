@@ -12,11 +12,12 @@ link prefetchers — which issue GETs — from firing the action by accident.
 import logging
 from datetime import datetime
 
-from flask import Blueprint, request, Response
+import stripe
+from flask import Blueprint, request, Response, redirect
 from markupsafe import escape
 
 import auth
-from models import db, Booking
+from models import db, Booking, utcnow
 import calendar_service
 import email_service
 import payments
@@ -28,7 +29,7 @@ booking_action_bp = Blueprint("booking_action", __name__, url_prefix="/api/booki
 _ACTION_LABEL = {"confirm": "Confirmar Consulta", "revise": "Solicitar Alteração"}
 
 
-def _page(heading, message, *, accent="#B94448", status=200):
+def _page(heading, message, *, accent="#B94448", status=200, form_action="'self'"):
     """A small self-contained branded HTML page (no external assets)."""
     html = f"""<!doctype html>
 <html lang="pt">
@@ -49,12 +50,22 @@ def _page(heading, message, *, accent="#B94448", status=200):
     resp = Response(html, status=status, mimetype="text/html")
     # The page carries a live action token: never framed, cached or leaked via Referer.
     resp.headers["Content-Security-Policy"] = (
-        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
+        f"default-src 'none'; style-src 'unsafe-inline'; form-action {form_action}; "
         "frame-ancestors 'none'; base-uri 'none'"
     )
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+def _summary(booking):
+    return (f"<div style='background:#FDF7F7;border-radius:8px;padding:16px;margin:20px 0;"
+            f"text-align:left;font-size:0.92rem;'>"
+            f"<div><strong>Referência:</strong> {escape(booking.reference)}</div>"
+            f"<div><strong>Cliente:</strong> {escape(booking.nome)}</div>"
+            f"<div><strong>Data:</strong> {email_service._fmt_date(booking.slot_date)}</div>"
+            f"<div><strong>Hora:</strong> {booking.slot_time.strftime('%H:%M')}</div>"
+            f"</div>")
 
 
 def _confirm_form(token, action, booking):
@@ -66,16 +77,9 @@ def _confirm_form(token, action, booking):
     else:
         intro = ("Vai <strong>solicitar uma alteração</strong>. O cliente será informado "
                  "de que a disponibilidade mudou e de que entrará em contacto para remarcar.")
-    summary = (f"<div style='background:#FDF7F7;border-radius:8px;padding:16px;margin:20px 0;"
-               f"text-align:left;font-size:0.92rem;'>"
-               f"<div><strong>Referência:</strong> {escape(booking.reference)}</div>"
-               f"<div><strong>Cliente:</strong> {escape(booking.nome)}</div>"
-               f"<div><strong>Data:</strong> {email_service._fmt_date(booking.slot_date)}</div>"
-               f"<div><strong>Hora:</strong> {booking.slot_time.strftime('%H:%M')}</div>"
-               f"</div>")
     body = f"""
     <p>{intro}</p>
-    {summary}
+    {_summary(booking)}
     <form method="post" action="/api/bookings/action" style="margin-top:24px;">
       <input type="hidden" name="token" value="{escape(token)}">
       <button type="submit"
@@ -206,3 +210,93 @@ def _already_done_page(action, ref):
     return _page("Alteração já solicitada",
                  f"A consulta <strong>{escape(ref)}</strong> já tinha sido marcada para revisão. "
                  "Não foi enviado novo email.")
+
+
+# ---- Client pay link (admin payment links) ----
+#
+# The emailed link never expires by itself: it works until the booking's payment
+# deadline (payments.link_deadline), and only in its current version. GET renders
+# the page (link scanners prefetch GETs); the POST opens a short Checkout.
+
+_PAY_FORM_ACTION = "'self' https://checkout.stripe.com"  # Chrome checks form-action on the redirect
+
+
+def _pay_blocked(data, booking):
+    """A page explaining why this link cannot be paid now, or None."""
+    if not data or not booking or not booking.payment_link:
+        return _page("Ligação inválida",
+                     "Esta ligação é inválida. Por favor consulte o email original.", status=400)
+    ref = escape(booking.reference)
+    if booking.status == "confirmado" or booking.payment_status == "paid":
+        return _page("Consulta já paga",
+                     f"O pagamento da consulta <strong>{ref}</strong> já foi recebido. "
+                     "Não precisa de fazer mais nada.", accent="#5A8A5A")
+    if data["v"] != (booking.pay_link_version or 0):
+        return _page("Link substituído",
+                     "Este link já não é válido. Contacte a nutricionista para receber um novo.",
+                     status=410)
+    blocked = _blocked(booking)
+    if blocked:
+        return blocked
+    if booking.status != "aguarda_pagamento" or not booking.hold_expires_at or booking.hold_expires_at <= utcnow():
+        return _page("Prazo de pagamento terminado",
+                     f"O prazo para pagar a consulta <strong>{ref}</strong> terminou e o horário foi "
+                     f"libertado. Para remarcar, contacte {escape(email_service.REPLY_TO)}.", status=410)
+    return None
+
+
+@booking_action_bp.route("/pay", methods=["GET"])
+def pay_page():
+    token = request.args.get("token", "")
+    data = auth.verify_pay_link(token)
+    booking = Booking.query.filter_by(reference=data["ref"]).first() if data else None
+    blocked = _pay_blocked(data, booking)
+    if blocked:
+        return blocked
+    body = f"""
+    <p>A sua consulta está reservada e fica confirmada assim que o pagamento for efetuado.</p>
+    {_summary(booking)}
+    <p>Prazo de pagamento: <strong>{email_service._fmt_deadline(booking.hold_expires_at)}</strong>
+       (hora dos Açores).</p>
+    <form method="post" action="/api/bookings/pay" style="margin-top:24px;">
+      <input type="hidden" name="token" value="{escape(token)}">
+      <button type="submit"
+              style="background:#B94448;color:white;border:none;font-weight:600;
+                     padding:14px 32px;border-radius:8px;font-size:1rem;cursor:pointer;">Pagar {float(booking.price):.0f}€</button>
+    </form>
+    """
+    return _page("Pagamento da Consulta", body, form_action=_PAY_FORM_ACTION)
+
+
+@booking_action_bp.route("/pay", methods=["POST"])
+def pay_start():
+    data = auth.verify_pay_link(request.form.get("token", ""))
+    # Locked so two quick clicks cannot open two Checkouts, the first of which
+    # would then match no booking when paid.
+    booking = Booking.query.filter_by(reference=data["ref"]).with_for_update().first() if data else None
+    blocked = _pay_blocked(data, booking)
+    if blocked:
+        db.session.rollback()
+        return blocked
+    booking.pay_clicked_at = booking.pay_clicked_at or utcnow()
+    try:
+        session = None
+        if booking.stripe_session_id:
+            current = stripe.checkout.Session.retrieve(booking.stripe_session_id)
+            if current.status == "open":
+                session = current  # never replace an open Checkout: it could still be paid
+            elif current.status == "complete":
+                db.session.commit()
+                return _page("Pagamento recebido",
+                             "O pagamento já foi recebido e a consulta fica confirmada em instantes.",
+                             accent="#5A8A5A")
+        if session is None:
+            session = payments.create_checkout(booking, admin_link=True)
+    except stripe.StripeError as e:
+        db.session.rollback()
+        logger.error("Pay link: Checkout for %s failed: %s", booking.reference, e)
+        return _page("Pagamento indisponível",
+                     "Não foi possível abrir a página de pagamento. Tente novamente dentro de alguns minutos.",
+                     status=502)
+    db.session.commit()
+    return redirect(session.url, code=303)

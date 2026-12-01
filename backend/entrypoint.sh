@@ -33,4 +33,9 @@ with app.app_context():
 print('[entrypoint] Schema ready.')
 "
 
+# A command passed to the container (the ib-sweep job's `python sweep.py`) runs instead of the web server.
+if [ "$#" -gt 0 ]; then
+  exec "$@"
+fi
+
 exec gunicorn --bind 0.0.0.0:5000 --workers 2 --timeout 60 app:app

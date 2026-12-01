@@ -178,6 +178,14 @@ if ($cfg['STRIPE_SECRET_KEY'] -and $cfg['STRIPE_WEBHOOK_SECRET']) {
 }
 $backendFqdn =az containerapp show -n $BackendApp -g $ResourceGroup --query "properties.configuration.ingress.fqdn" -o tsv
 
+# The ib-sweep job (backend/sweep.py: payment-link reminders and deadlines) runs the
+# backend image, so keep it on the same tag. It is created once by create-sweep-job.ps1.
+if (az containerapp job show -n ib-sweep -g $ResourceGroup --query name -o tsv 2>$null) {
+    az containerapp job update -n ib-sweep -g $ResourceGroup --image $backendRef --only-show-errors | Out-Null
+} else {
+    Write-Host "No ib-sweep job: payment-link reminders and deadlines will not run. Create it with ./deploy/create-sweep-job.ps1." -ForegroundColor Yellow
+}
+
 # ---------------------------------------------------------------------------
 # 6. Frontend app (external ingress). nginx proxies /api over HTTPS to the
 #    backend's internal FQDN (ACA ingress terminates TLS + redirects HTTP->HTTPS).
