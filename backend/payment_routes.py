@@ -75,7 +75,8 @@ def _session_completed(session):
 
 def _session_failed(session):
     booking = Booking.query.filter_by(stripe_session_id=session.id).first()
-    if booking and booking.status == "aguarda_pagamento":
+    # A link on the deadline rules outlives its Checkout: it stays held until hold_expires_at.
+    if booking and booking.status == "aguarda_pagamento" and not booking.payment_link:
         booking.status = "cancelado"
         booking.payment_status = "expired"
         booking.hold_expires_at = None

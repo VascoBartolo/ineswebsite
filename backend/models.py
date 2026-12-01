@@ -72,6 +72,13 @@ class Booking(db.Model):
     capture_before = db.Column(db.DateTime)
     # Online booking paid outside Stripe (e.g. before Checkout existed), marked by the admin.
     paid_manually = db.Column(db.Boolean)
+    # Admin payment link on the deadline rules (payments.link_deadline): held until
+    # hold_expires_at, reminded at reminder_due_at. NULL = the old 24h link.
+    payment_link = db.Column(db.Boolean)
+    reminder_due_at = db.Column(db.DateTime)
+    pay_clicked_at = db.Column(db.DateTime)
+    # Bumped when the admin reissues the link, which invalidates older ones. NULL = 0.
+    pay_link_version = db.Column(db.Integer)
 
     def to_dict(self):
         return {

@@ -396,7 +396,8 @@ def abandon_checkout(reference):
     when the hold lapses, so they can choose it again. Only an unpaid Checkout is
     affected, and the reference is unguessable."""
     booking = Booking.query.filter_by(reference=reference.upper()).first()
-    if booking and booking.status == "aguarda_pagamento" and payments.expire_checkout(booking):
+    if (booking and booking.status == "aguarda_pagamento" and not booking.payment_link
+            and payments.expire_checkout(booking)):
         booking.status = "cancelado"
         db.session.commit()
     return jsonify({"ok": True})

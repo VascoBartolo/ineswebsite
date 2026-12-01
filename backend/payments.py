@@ -9,6 +9,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
+import pytz
 import stripe
 
 import calendar_service
@@ -30,6 +31,12 @@ CONFIRM_WINDOW = timedelta(days=5)
 # Stripe's maximum Checkout lifetime; the hold again outlasts it.
 LINK_LIFETIME = timedelta(hours=23, minutes=55)
 LINK_HOLD = timedelta(hours=24)
+
+# Deadline rules for admin payment links (payment_link=True): pay by 48h before
+# the consultation, but always with at least 24h to pay (capped at the start).
+PAY_DEADLINE_BEFORE = timedelta(hours=48)
+PAY_MIN_WINDOW = timedelta(hours=24)
+PAY_REMINDER_LEAD = timedelta(hours=24)
 
 # Which methods appear is set in the Stripe dashboard, so one that is not yet
 # activated (e.g. PayPal pending approval) can't break checkout. Multibanco is
@@ -223,6 +230,27 @@ def sync_refunds(booking, charge):
     total = _euros(charge.amount_refunded)
     if booking.payment_status == "paid" and total > Decimal(booking.amount_refunded or 0):
         _set_refunded(booking, total)
+
+
+def slot_start_utc(booking):
+    """The consultation's start (Azores wall-clock) as naive UTC."""
+    local = pytz.timezone(calendar_service.TIMEZONE).localize(
+        datetime.combine(booking.slot_date, booking.slot_time))
+    return local.astimezone(pytz.utc).replace(tzinfo=None)
+
+
+def link_deadline(booking, now=None):
+    """When an unpaid admin payment link lapses, as naive UTC."""
+    now = now or utcnow()
+    start = slot_start_utc(booking)
+    return max(start - PAY_DEADLINE_BEFORE, min(now + PAY_MIN_WINDOW, start))
+
+
+def reminder_due(deadline, now=None):
+    """When to send the unpaid reminder, or None when the window is too short for one."""
+    now = now or utcnow()
+    due = deadline - PAY_REMINDER_LEAD
+    return due if due > now + timedelta(hours=1) else None
 
 
 def within_notice(booking):
