@@ -42,6 +42,33 @@ def sign_booking_action(reference, action):
     return _booking_action_serializer().dumps({"ref": reference, "action": action})
 
 
+_PAY_LINK_SALT = "ib-pay-link"
+
+
+def _pay_link_serializer():
+    secret = current_app.config.get("ADMIN_TOKEN_SECRET") or ""
+    return URLSafeTimedSerializer(secret, salt=_PAY_LINK_SALT)
+
+
+def sign_pay_link(reference, version):
+    """The client's pay link. No expiry of its own: the booking's payment deadline
+    decides, and a newer version (the admin reissuing it) invalidates it."""
+    return _pay_link_serializer().dumps({"ref": reference, "v": version})
+
+
+def verify_pay_link(token):
+    """Return {"ref", "v"} for a genuine pay-link token, else None."""
+    if not token:
+        return None
+    try:
+        data = _pay_link_serializer().loads(token)
+    except BadSignature:
+        return None
+    if not isinstance(data, dict) or not data.get("ref") or not isinstance(data.get("v"), int):
+        return None
+    return {"ref": data["ref"], "v": data["v"]}
+
+
 def verify_booking_action(token, max_age=BOOKING_ACTION_MAX_AGE):
     """Return {"ref", "action"} for a valid token, else None."""
     if not token:

@@ -3,6 +3,7 @@ import { adminApi } from './adminApi';
 import EditBookingModal from './EditBookingModal';
 import ConfirmModal from './ConfirmModal';
 import Toast from './Toast';
+import { whatsappUrl, payMessage } from '../utils/whatsapp';
 
 const REGIME_LABEL = { presencial: 'Presencial', online: 'Online' };
 const STATUS_LABEL = { pendente: 'Pendente', confirmado: 'Confirmado', revisao: 'Necessita Alteração', cancelado: 'Cancelado', aguarda_pagamento: 'A aguardar pagamento' };
@@ -21,6 +22,8 @@ function payLine(b) {
   let s = `${PAY_LABEL[b.payment_status] || b.payment_status}${b.payment_method_type ? ` (${b.payment_method_type})` : ''}`;
   if (b.payment_status === 'paid' && b.amount_refunded > 0) s += ` · reembolsado ${b.amount_refunded}€`;
   if (['pendente', 'revisao'].includes(b.status) && b.capture_before) s += ` · confirmar até ${fmtDeadline(b.capture_before)}`;
+  if (b.status === 'aguarda_pagamento' && b.pay_deadline) s += ` · pagar até ${fmtDeadline(b.pay_deadline)}`;
+  if (b.status === 'aguarda_pagamento' && b.pay_clicked_at) s += ` · clicou em pagar ${fmtDeadline(b.pay_clicked_at)}`;
   return s;
 }
 function payBadge(b) {
@@ -152,6 +155,18 @@ export default function BookingsTab() {
     }
   };
 
+  const sendWhatsApp = async (b) => {
+    // Opened during the click, so the popup blocker allows it; filled in once the link arrives.
+    const win = window.open('', '_blank');
+    try {
+      const { url } = await adminApi.paymentLink(b.reference);
+      win.location.href = whatsappUrl(b.contacto, payMessage(b, url));
+    } catch {
+      win?.close();
+      setToast({ message: `Não foi possível obter o link de ${b.reference}.`, tone: 'err' });
+    }
+  };
+
   const remove = () => runAction(
     pendingDelete, adminApi.deleteBooking,
     `Marcação ${pendingDelete} eliminada.`,
@@ -214,6 +229,7 @@ export default function BookingsTab() {
                   <button type="button" className="ic" title="Editar" aria-label={`Editar ${b.reference}`} onClick={() => setEditing(b)}>✎</button>
                   {b.status !== 'cancelado' && <button type="button" className="ic" title="Cancelar" aria-label={`Cancelar ${b.reference}`} onClick={() => openCancel(b)}>⊘</button>}
                   {b.status === 'aguarda_pagamento' && b.payment_status === 'pending' && <button type="button" className="ic" title="Copiar link de pagamento" aria-label={`Copiar link de pagamento ${b.reference}`} onClick={() => copyLink(b.reference)}>🔗</button>}
+                  {b.status === 'aguarda_pagamento' && b.payment_link && <button type="button" className="ic" title="Enviar link por WhatsApp" aria-label={`Enviar link de pagamento por WhatsApp ${b.reference}`} onClick={() => sendWhatsApp(b)}>💬</button>}
                   {b.refundable > 0 && <button type="button" className="ic" title="Reembolsar" aria-label={`Reembolsar ${b.reference}`} onClick={() => openRefund(b)}>↩</button>}
                   <button type="button" className="ic" title="Eliminar" aria-label={`Eliminar ${b.reference}`} onClick={() => setPendingDelete(b.reference)}>🗑</button>
                 </div></td>
@@ -270,10 +286,12 @@ export default function BookingsTab() {
           onConfirm={cancel}
           onCancel={() => setPendingCancel(null)}
         >
-          <label className="modal-check">
-            <input type="checkbox" checked={notifyCancel} onChange={(e) => setNotifyCancel(e.target.checked)} disabled={busyAction} />
-            Notificar o cliente por email
-          </label>
+          {pendingCancel.regime === 'online' ? (
+            <label className="modal-check">
+              <input type="checkbox" checked={notifyCancel} onChange={(e) => setNotifyCancel(e.target.checked)} disabled={busyAction} />
+              Notificar o cliente por email
+            </label>
+          ) : <p className="modal-note">Presencial: o cliente não recebe emails. Contacte-o diretamente.</p>}
           {pendingCancel.refundable > 0 && (
             <>
               <label className="modal-check">

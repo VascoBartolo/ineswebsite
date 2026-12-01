@@ -109,9 +109,7 @@ def _cancel_expired(booking, refunded):
 def expire_overdue():
     """Cancel requests the nutritionist did not confirm before the payment
     deadline: release the hold, or refund MB WAY, which was charged at once.
-    shortcut: runs when the admin panel lists bookings (and card/PayPal holds also
-    via the payment_intent.canceled webhook); move to an ACA Job if MB WAY
-    bookings can sit unrefunded for days while the panel goes unopened."""
+    Runs from the ib-sweep job (sweep.py) and when the admin panel lists bookings."""
     overdue = Booking.query.filter(
         Booking.status.in_(["pendente", "revisao"]),
         Booking.payment_status.in_(["authorized", "paid"]),
@@ -128,3 +126,40 @@ def expire_overdue():
             booking.payment_status = "released"
             refunded = 0
         _cancel_expired(booking, refunded)
+
+
+def sweep_payment_links():
+    """Remind, then release, unpaid admin payment links (payments.link_deadline).
+    Each booking is claimed with a conditional UPDATE before its emails go out, so
+    an overlapping or repeated run never sends anything twice."""
+    now = utcnow()
+    unpaid = (Booking.payment_link.is_(True), Booking.status == "aguarda_pagamento")
+
+    for booking in Booking.query.filter(*unpaid, Booking.hold_expires_at <= now).all():
+        if not payments.expire_checkout(booking):
+            db.session.rollback()
+            continue  # paid at the last minute: the webhook confirms it
+        claimed = Booking.query.filter_by(id=booking.id, status="aguarda_pagamento").update(
+            {"status": "cancelado", "reminder_due_at": None, "updated_at": now}, synchronize_session=False)
+        db.session.commit()
+        if claimed:
+            logger.info("Unpaid payment link %s lapsed; slot freed", booking.reference)
+            _notify(booking, email_service.send_payment_link_lapsed_client, email_service.send_nutritionist_link_lapsed)
+
+    for booking in Booking.query.filter(*unpaid, Booking.reminder_due_at <= now).all():
+        claimed = Booking.query.filter(Booking.id == booking.id, Booking.reminder_due_at.isnot(None)).update(
+            {"reminder_due_at": None}, synchronize_session=False)
+        db.session.commit()
+        if claimed:
+            url = payments.pay_url(booking)
+            _notify(booking, lambda b: email_service.send_payment_reminder_client(b, url),
+                    lambda b: email_service.send_nutritionist_link_unpaid(b, url))
+
+
+def _notify(booking, *senders):
+    # One bad email must not stop the sweep for the other bookings.
+    for send in senders:
+        try:
+            send(booking)
+        except Exception as e:
+            logger.error("Payment link email for %s failed: %s", booking.reference, e)

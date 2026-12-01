@@ -405,23 +405,36 @@ def _link(client, **over):
     return client.post("/api/admin/bookings", json=body)
 
 
-def test_admin_link_holds_slot_and_charges_at_once(client, app, monkeypatch, fake_stripe):
+def _pay(client, url):
+    """The client clicks the pay link: the page, then its Pagar button."""
+    token = url.split("token=", 1)[1]
+    assert client.get(f"/api/bookings/pay?token={token}").status_code == 200
+    return client.post("/api/bookings/pay", data={"token": token})
+
+
+def test_admin_link_holds_slot_until_its_deadline(client, app, monkeypatch, fake_stripe):
     sent = []
     monkeypatch.setattr(email_service, "send_payment_link_client", lambda b, url: sent.append(url))
     r = _link(client, notify=True)
     assert r.status_code == 201, r.get_json()
-    assert r.get_json()["payment_url"] == "https://checkout.stripe.com/x"
-    assert sent == ["https://checkout.stripe.com/x"]
+    url = r.get_json()["payment_url"]
+    assert "/api/bookings/pay?token=" in url and sent == [url]
+    assert fake_stripe["sessions"] == []  # Checkout opens only when the client clicks
+    with app.app_context():
+        b = Booking.query.one()
+        assert (b.status, b.payment_status, b.payment_link, b.google_event_id) == (
+            "aguarda_pagamento", "pending", True, None)
+        assert b.hold_expires_at == payments.slot_start_utc(b) - timedelta(hours=48)
+        assert b.reminder_due_at == b.hold_expires_at - timedelta(hours=24)
+        assert len(app_module.db_busy_intervals(b.slot_date)) == 1
+    r = _pay(client, url)
+    assert (r.status_code, r.headers["Location"]) == (303, "https://checkout.stripe.com/x")
     kw = fake_stripe["sessions"][0]
     assert "payment_method_options" not in kw and "cancel_url" not in kw
     assert kw["metadata"] == {"admin_link": "1"}
     assert kw["consent_collection"] == {"terms_of_service": "required"}
-    assert "24 horas" in kw["custom_text"]["submit"]["message"]
-    with app.app_context():
-        b = Booking.query.one()
-        assert (b.status, b.payment_status, b.google_event_id) == ("aguarda_pagamento", "pending", None)
-        assert timedelta(hours=23) < b.hold_expires_at - utcnow() <= timedelta(hours=24)
-        assert len(app_module.db_busy_intervals(b.slot_date)) == 1
+    assert "Prazo de pagamento" in kw["custom_text"]["submit"]["message"]
+    assert kw["expires_at"] - datetime.now().timestamp() < 32 * 60
 
 
 def test_admin_link_rejects_presencial(client, fake_stripe):
@@ -432,9 +445,12 @@ def test_admin_link_rejects_presencial(client, fake_stripe):
 def test_paid_admin_link_confirms_without_approval(client, app, monkeypatch, fake_stripe):
     monkeypatch.setattr(app_module.calendar_service, "update_event", lambda eid, b: "evt-1")
     fake_stripe["pi"].update(status="succeeded", amount_received=5000)
-    ref = _link(client).get_json()["booking"]["reference"]
+    r = _link(client).get_json()
+    ref = r["booking"]["reference"]
+    _pay(client, r["payment_url"])
     with app.app_context():
         sid = Booking.query.one().stripe_session_id
+    assert sid == "cs_1"
     _event(monkeypatch, "checkout.session.completed",
            NS(id=sid, payment_intent="pi_1", metadata=NS(admin_link="1"),
               consent=NS(terms_of_service="accepted")))
@@ -449,7 +465,9 @@ def test_paid_admin_link_confirms_without_approval(client, app, monkeypatch, fak
 def test_admin_cancel_closes_unpaid_link(client, app, monkeypatch, fake_stripe):
     expired = []
     monkeypatch.setattr(payments.stripe.checkout.Session, "expire", lambda sid: expired.append(sid))
-    ref = _link(client).get_json()["booking"]["reference"]
+    r = _link(client).get_json()
+    ref = r["booking"]["reference"]
+    _pay(client, r["payment_url"])  # the client opened Checkout and left it open
     client.post(f"/api/admin/bookings/{ref}/cancel", json={"notify": False})
     assert expired == ["cs_1"]
     with app.app_context():

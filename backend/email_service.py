@@ -101,6 +101,14 @@ def _send(to, subject, html, reply_to=None):
         logger.error("Send error: %s", e)
 
 
+def _send_client(booking, subject, html):
+    # Only online clients are emailed; the nutritionist contacts presencial clients herself.
+    if (booking.regime or "").lower() != "online":
+        logger.info("Presencial %s: client email not sent (%s)", booking.reference, subject)
+        return
+    _send(booking.email, subject, html)
+
+
 def _base_style():
     return f"""
     <div style="font-family:'Jost',sans-serif;color:#2C1A1A;max-width:600px;margin:auto;background:#FDF7F7;border-radius:12px;padding:32px;">
@@ -219,7 +227,7 @@ def send_booking_received_client(booking):
        <span style="color:#7A5050;font-size:0.85rem;">Nutricionista Materno-Infantil &amp; Pediátrica</span></p>
     </div>
     """
-    _send(booking.email, f"Consulta Marcada — {booking.reference}", html)
+    _send_client(booking, f"Consulta Marcada — {booking.reference}", html)
 
 
 def send_booking_confirmed_client(booking):
@@ -239,7 +247,7 @@ def send_booking_confirmed_client(booking):
        <span style="color:#7A5050;font-size:0.85rem;">Nutricionista Materno-Infantil &amp; Pediátrica</span></p>
     </div>
     """
-    _send(booking.email, f"Consulta Confirmada — {booking.reference}", html)
+    _send_client(booking, f"Consulta Confirmada — {booking.reference}", html)
 
 
 def send_payment_link_client(booking, url):
@@ -259,7 +267,79 @@ def send_payment_link_client(booking, url):
        <span style="color:#7A5050;font-size:0.85rem;">Nutricionista Materno-Infantil &amp; Pediátrica</span></p>
     </div>
     """
-    _send(booking.email, f"Pagamento da Consulta — {booking.reference}", html)
+    _send_client(booking, f"Pagamento da Consulta — {booking.reference}", html)
+
+
+def send_payment_reminder_client(booking, url):
+    """72h before the consultation: still unpaid, one day left to pay."""
+    html = _base_style() + f"""
+    <h2 style="font-family:Georgia,serif;font-weight:400;color:#2C1A1A;">Pagamento em Falta</h2>
+    <p>Olá <strong>{escape(booking.nome)}</strong>,</p>
+    <p>A sua consulta continua reservada, mas ainda não foi paga. Para a manter, efetue o
+       pagamento até <strong>{_fmt_deadline(booking.hold_expires_at)}</strong> (hora dos Açores).</p>
+    {_booking_detail_block(booking)}
+    <p style="text-align:center;margin:24px 0;">
+      <a href="{escape(url)}" style="background:#B94448;color:white;padding:12px 28px;border-radius:8px;text-decoration:none;font-weight:600;">Pagar consulta</a></p>
+    {_note("Se o pagamento não for efetuado até lá, a marcação é cancelada e o horário libertado. "
+           "Este botão funciona mesmo que um link de pagamento anterior já tenha expirado.")}
+    <p>Se houver alguma questão por favor contactar {escape(REPLY_TO)}.</p>
+    <p>Com os melhores cumprimentos,<br><strong>Inês Bandarra</strong><br>
+       <span style="color:#7A5050;font-size:0.85rem;">Nutricionista Materno-Infantil &amp; Pediátrica</span></p>
+    </div>
+    """
+    _send_client(booking, f"Pagamento em Falta — {booking.reference}", html)
+
+
+def send_payment_link_lapsed_client(booking):
+    """The payment deadline passed: the booking was cancelled and the slot freed."""
+    html = _base_style() + f"""
+    <h2 style="font-family:Georgia,serif;font-weight:400;color:#2C1A1A;">Marcação Cancelada</h2>
+    <p>Olá <strong>{escape(booking.nome)}</strong>,</p>
+    <p>Como o pagamento da consulta <strong style="color:#B94448;">{escape(booking.reference)}</strong>
+       não foi efetuado dentro do prazo, a marcação foi cancelada e o horário libertado.</p>
+    {_booking_detail_block(booking)}
+    <p>Para marcar uma nova consulta, visite
+       <a href="{SITE_URL}/marcar-consulta" style="color:#B94448;">{SITE_URL}/marcar-consulta</a>
+       ou contacte {escape(REPLY_TO)}.</p>
+    <p>Com os melhores cumprimentos,<br><strong>Inês Bandarra</strong></p>
+    </div>
+    """
+    _send_client(booking, f"Marcação Cancelada — {booking.reference}", html)
+
+
+def _nutritionist_client_block(booking):
+    return (f"<p><strong>Cliente:</strong> {escape(booking.nome)} &nbsp;|&nbsp; "
+            f"<strong>Email:</strong> {escape(booking.email)} &nbsp;|&nbsp; "
+            f"<strong>Contacto:</strong> {escape(booking.contacto)}</p>")
+
+
+def send_nutritionist_link_unpaid(booking, url):
+    """Sent with the client's 72h reminder, so she can chase the payment herself."""
+    html = _base_style() + f"""
+    <h2 style="font-family:Georgia,serif;font-weight:400;color:#B94448;">Pagamento em Falta</h2>
+    <p>Esta consulta ainda não foi paga. O cliente recebeu hoje um lembrete por email; se não pagar até
+       <strong>{_fmt_deadline(booking.hold_expires_at)}</strong>, a marcação é cancelada
+       automaticamente e o horário libertado.</p>
+    {_booking_detail_block(booking)}
+    {_nutritionist_client_block(booking)}
+    {_note(f'Link de pagamento do cliente (pode reenviá-lo por WhatsApp): <a href="{escape(url)}" style="color:#B94448;">{escape(url)}</a>')}
+    </div>
+    """
+    _send(NUTRITIONIST_EMAIL, f"Pagamento em Falta — {booking.reference} — {booking.nome}", html,
+          reply_to=booking.email)
+
+
+def send_nutritionist_link_lapsed(booking):
+    html = _base_style() + f"""
+    <h2 style="font-family:Georgia,serif;font-weight:400;color:#B94448;">Marcação Libertada</h2>
+    <p>Esta consulta não foi paga dentro do prazo: foi cancelada automaticamente, o horário
+       ficou livre e o cliente foi informado por email.</p>
+    {_booking_detail_block(booking)}
+    {_nutritionist_client_block(booking)}
+    </div>
+    """
+    _send(NUTRITIONIST_EMAIL, f"Marcação Libertada — {booking.reference} — {booking.nome}", html,
+          reply_to=booking.email)
 
 
 def send_booking_review_client(booking):
@@ -283,7 +363,7 @@ def send_booking_review_client(booking):
        <span style="color:#7A5050;font-size:0.85rem;">Nutricionista Materno-Infantil &amp; Pediátrica</span></p>
     </div>
     """
-    _send(booking.email, f"Consulta Necessita Revisão — {booking.reference}", html)
+    _send_client(booking, f"Consulta Necessita Revisão — {booking.reference}", html)
 
 
 def send_booking_updated_client(booking):
@@ -299,7 +379,7 @@ def send_booking_updated_client(booking):
     <p>Com os melhores cumprimentos,<br><strong>Inês Bandarra</strong></p>
     </div>
     """
-    _send(booking.email, f"Consulta Atualizada — {booking.reference}", html)
+    _send_client(booking, f"Consulta Atualizada — {booking.reference}", html)
 
 
 def _action_url(booking, action):
@@ -400,7 +480,7 @@ def send_booking_cancelled_client(booking, refunded=0):
     <p>Com os melhores cumprimentos,<br><strong>Inês Bandarra</strong></p>
     </div>
     """
-    _send(booking.email, f"Consulta Cancelada — {booking.reference}", html)
+    _send_client(booking, f"Consulta Cancelada — {booking.reference}", html)
 
 
 def send_payment_expired_client(booking, refunded):
@@ -417,7 +497,7 @@ def send_payment_expired_client(booking, refunded):
     <p>Com os melhores cumprimentos,<br><strong>Inês Bandarra</strong></p>
     </div>
     """
-    _send(booking.email, f"Marcação Não Confirmada — {booking.reference}", html)
+    _send_client(booking, f"Marcação Não Confirmada — {booking.reference}", html)
 
 
 def send_refund_client(booking, refunded):
@@ -430,7 +510,7 @@ def send_refund_client(booking, refunded):
     <p>Com os melhores cumprimentos,<br><strong>Inês Bandarra</strong></p>
     </div>
     """
-    _send(booking.email, f"Reembolso — {booking.reference}", html)
+    _send_client(booking, f"Reembolso — {booking.reference}", html)
 
 
 def send_nutritionist_cancellation(booking):

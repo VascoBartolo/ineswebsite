@@ -257,6 +257,9 @@
 .modal-option input { grid-row: span 2; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--red); }
 .modal-option strong { font-weight: 600; }
 .modal-option .sub { display: block; margin-top: 3px; color: var(--muted); font-size: .78rem; line-height: 1.4; }
+/* The payment-link card: no checkbox, so a plain block with a full-width link field. */
+.modal-option.paylink { display: block; cursor: default; }
+.modal-option.paylink input { grid-row: auto; width: 100%; height: auto; margin: 10px 0 0; }
 
 /* ---------- Toast ---------- */
 /* Fixed to the viewport so it is visible wherever the table is scrolled. */

@@ -1,4 +1,3 @@
-import logging
 import time
 from datetime import timedelta
 
@@ -16,8 +15,6 @@ from validation import (
     BOOKING_LIMITS, EMAIL_RE, REGIMES, STATUSES,
     BadInput, choice, date_arg, int_arg, json_body, parse_date, parse_time, too_long,
 )
-
-logger = logging.getLogger("ibnutricao.admin")
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/api/admin")
 
@@ -88,6 +85,9 @@ def _booking_admin_dict(b):
     d["terms_accepted_at"] = b.terms_accepted_at.isoformat() if b.terms_accepted_at else None
     d["terms_version"] = b.terms_version
     d["paid_manually"] = b.paid_manually
+    d["payment_link"] = bool(b.payment_link)
+    d["pay_deadline"] = b.hold_expires_at.isoformat() if b.payment_link and b.hold_expires_at else None
+    d["pay_clicked_at"] = b.pay_clicked_at.isoformat() if b.pay_clicked_at else None
     # Presencial payments are not tracked by the app, so they have no answer here.
     d["paid_in_full"] = bool(b.paid_manually or (
         b.payment_status == "paid" and b.amount_paid is not None and b.amount_paid >= b.price
@@ -400,22 +400,20 @@ def create_booking_admin():
         paid_manually=fields.get("paid_manually") if fields["regime"].lower() == "online" else None,
     )
     if payment_link:
-        try:
-            session = payments.create_checkout(booking, admin_link=True)
-        except stripe.StripeError as e:
-            logger.error("Payment link creation failed: %s", e)
-            return jsonify({"error": "payment_error", "message": str(e)}), 502
+        # No Checkout yet: the client's link opens one when clicked (payments.pay_url).
+        payments.start_link(booking)
     db.session.add(booking)
     db.session.commit()
 
     if payment_link:
+        url = payments.pay_url(booking)
         partial = []
         if bool(data.get("notify", False)):
             try:
-                email_service.send_payment_link_client(booking, session.url)
+                email_service.send_payment_link_client(booking, url)
             except Exception as e:
                 partial.append(f"email: {e}")
-        return jsonify({"booking": _booking_admin_dict(booking), "payment_url": session.url,
+        return jsonify({"booking": _booking_admin_dict(booking), "payment_url": url,
                         "partial_failures": partial}), 201
 
     partial = []
@@ -461,8 +459,13 @@ def edit_booking(reference):
             payments.capture(booking)
         except payments.PaymentError as e:
             return jsonify({"error": "capture_failed", "message": str(e)}), 409
+    slot_before = (booking.slot_date, booking.slot_time)
     for field, value in fields.items():
         setattr(booking, field, value)
+    # A rescheduled unpaid link gets the deadline (and reminder) of its new slot.
+    if (booking.payment_link and booking.status == "aguarda_pagamento"
+            and (booking.slot_date, booking.slot_time) != slot_before):
+        payments.start_link(booking)
     if "is_first" in data:
         booking.is_first = _parse_is_first(data["is_first"])
     if booking.regime and booking.regime.lower() == "online":
@@ -568,6 +571,8 @@ def payment_link(reference):
     booking = Booking.query.filter_by(reference=reference.upper()).first()
     if not booking or booking.status != "aguarda_pagamento" or booking.payment_status != "pending":
         return jsonify({"error": "not_found"}), 404
+    if booking.payment_link:
+        return jsonify({"url": payments.pay_url(booking)})
     try:
         url = payments.checkout_url(booking)
     except stripe.StripeError as e:
@@ -576,6 +581,40 @@ def payment_link(reference):
     if not url:
         return jsonify({"error": "link_expired"}), 410
     return jsonify({"url": url})
+
+
+def _unpaid_link(reference):
+    booking = Booking.query.filter_by(reference=reference.upper()).first()
+    if booking and booking.payment_link and booking.status == "aguarda_pagamento":
+        return booking
+    return None
+
+
+@admin_bp.route("/bookings/<reference>/payment-link", methods=["POST"])
+@auth.require_admin
+def new_payment_link(reference):
+    """A backup when a link is not working: issue a new one, which makes every
+    older link (and any open Checkout) stop working. The deadline does not move."""
+    booking = _unpaid_link(reference)
+    if not booking:
+        return jsonify({"error": "not_found"}), 404
+    if not payments.close_checkout(booking):
+        db.session.rollback()
+        return jsonify({"error": "already_paid"}), 409
+    booking.stripe_session_id = None
+    booking.pay_link_version = (booking.pay_link_version or 0) + 1
+    db.session.commit()
+    return jsonify({"url": payments.pay_url(booking), "booking": _booking_admin_dict(booking)})
+
+
+@admin_bp.route("/bookings/<reference>/payment-link/email", methods=["POST"])
+@auth.require_admin
+def email_payment_link(reference):
+    booking = _unpaid_link(reference)
+    if not booking:
+        return jsonify({"error": "not_found"}), 404
+    email_service.send_payment_link_client(booking, payments.pay_url(booking))
+    return jsonify({"ok": True})
 
 
 @admin_bp.route("/bookings/<reference>", methods=["DELETE"])
