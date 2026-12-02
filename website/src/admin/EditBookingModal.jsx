@@ -81,6 +81,7 @@ export default function EditBookingModal({ booking, create = false, locations = 
   const [reissued, setReissued] = useState('');
   const [linkBusy, setLinkBusy] = useState(false);
   const [linkMsg, setLinkMsg] = useState('');
+  const [meetLink, setMeetLink] = useState('');
   const withLink = create && payLink && form.regime === 'online';
   const presencial = form.regime !== 'online';
   const unpaidLink = !create && booking.payment_link && booking.status === 'aguarda_pagamento';
@@ -113,6 +114,14 @@ export default function EditBookingModal({ booking, create = false, locations = 
   });
   const dialogRef = useRef(null);
   useDialogFocus(dialogRef);
+
+  // The Meet lives on the Google Calendar event, so it is fetched when the booking is opened.
+  useEffect(() => {
+    if (create || booking.regime !== 'online' || booking.status !== 'confirmado') return;
+    let live = true;
+    adminApi.meetLink(booking.reference).then((r) => { if (live && r.url) setMeetLink(r.url); }).catch(() => {});
+    return () => { live = false; };
+  }, [create, booking]);
 
   // Escape closes the modal, matching the backdrop click. Ignored mid-save so a
   // stray keypress cannot dismiss the dialog while a request is in flight.
@@ -224,6 +233,10 @@ export default function EditBookingModal({ booking, create = false, locations = 
         {!create && booking.contexto && (
           <div className="fld" style={{ marginTop: 14 }}><label htmlFor="em-contexto">Contexto (indicado pelo cliente)</label>
             <textarea id="em-contexto" readOnly rows={4} value={booking.contexto} /></div>
+        )}
+        {meetLink && (
+          <p className="modal-note"><strong>Google Meet:</strong>{' '}
+            <a href={meetLink} target="_blank" rel="noopener noreferrer">{meetLink}</a></p>
         )}
         {create && form.regime === 'online' && (
           <label htmlFor="em-paylink" className={`modal-option${payLink ? ' on' : ''}`}>

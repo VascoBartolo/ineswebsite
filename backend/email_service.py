@@ -1,15 +1,17 @@
 import os
 import smtplib
-from datetime import datetime
+from datetime import datetime, timedelta
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.utils import formataddr, formatdate, make_msgid
+from urllib.parse import urlencode
 
 import logging
 import pytz
 from markupsafe import escape
 
 import auth
+import calendar_service
 import legal
 from calendar_service import TIMEZONE
 
@@ -73,11 +75,11 @@ def _document(inner):
     )
 
 
-def _send(to, subject, html, reply_to=None):
+def _send(to, subject, html, reply_to=None, ics=None):
     if not SMTP_USER or not SMTP_PASS:
         logger.info("(no SMTP configured) Would send to %s: %s", to, subject)
         return
-    msg = MIMEMultipart("alternative")
+    msg = MIMEMultipart("mixed" if ics else "alternative")
     # Encodes only the name; a raw "Nutrição <addr>" got encoded whole, which Resend rejects.
     msg["From"] = formataddr((MAIL_FROM_NAME, MAIL_FROM))
     msg["To"] = to
@@ -92,6 +94,11 @@ def _send(to, subject, html, reply_to=None):
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = make_msgid(domain=MAIL_FROM.split("@")[-1] if "@" in MAIL_FROM else None)
     msg.attach(MIMEText(_document(html), "html", "utf-8"))
+    if ics:
+        part = MIMEText(ics, "calendar", "utf-8")
+        part.set_param("method", "PUBLISH")
+        part.add_header("Content-Disposition", "attachment", filename="consulta.ics")
+        msg.attach(part)
     try:
         # Bounded so a hung SMTP server cannot pin one of the two gunicorn workers.
         with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
@@ -102,12 +109,12 @@ def _send(to, subject, html, reply_to=None):
         logger.error("Send error: %s", e)
 
 
-def _send_client(booking, subject, html):
+def _send_client(booking, subject, html, ics=None):
     # Only online clients are emailed; the nutritionist contacts presencial clients herself.
     if (booking.regime or "").lower() != "online":
         logger.info("Presencial %s: client email not sent (%s)", booking.reference, subject)
         return
-    _send(booking.email, subject, html)
+    _send(booking.email, subject, html, ics=ics)
 
 
 def _base_style():
@@ -209,6 +216,68 @@ def _cancel_note(booking):
     return f'<p style="color:#7A5050;font-size:0.85rem;">{rule}{terms}</p>'
 
 
+def _ics_text(value):
+    # RFC 5545 TEXT escaping.
+    return value.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def _calendar_links(booking):
+    """The Meet link and add-to-calendar shortcuts of a confirmed online consultation:
+    (html block, .ics text), or ("", None) when there is nothing to add yet."""
+    if (booking.regime or "").lower() != "online" or booking.status != "confirmado":
+        return "", None
+    link = calendar_service.get_meet_link(booking.google_event_id)
+    start = pytz.timezone(TIMEZONE).localize(
+        datetime.combine(booking.slot_date, booking.slot_time)).astimezone(pytz.utc)
+    end = start + timedelta(minutes=int(booking.duration_minutes))
+
+    def stamp(dt):
+        return dt.strftime("%Y%m%dT%H%M%SZ")
+
+    title = f"Consulta IB Nutrição — {booking.tipo_consulta}"
+    details = (f"Google Meet: {link}\n" if link else "") + f"Referência: {booking.reference}"
+    location = link or "Online"
+    gcal = "https://calendar.google.com/calendar/render?" + urlencode({
+        "action": "TEMPLATE", "text": title, "dates": f"{stamp(start)}/{stamp(end)}",
+        "details": details, "location": location,
+    })
+    # shortcut: no 75-octet line folding; add it if a calendar app rejects long lines.
+    ics = "\r\n".join([
+        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//IB Nutricao//Marcacoes//PT", "METHOD:PUBLISH",
+        "BEGIN:VEVENT",
+        # Stable per booking, so the file from a reschedule updates the same entry.
+        f"UID:{booking.reference}@inesbandarranutricao.com",
+        f"DTSTAMP:{stamp(datetime.now(pytz.utc))}",
+        f"DTSTART:{stamp(start)}",
+        f"DTEND:{stamp(end)}",
+        f"SUMMARY:{_ics_text(title)}",
+        f"DESCRIPTION:{_ics_text(details)}",
+        f"LOCATION:{_ics_text(location)}",
+        *([f"URL:{link}"] if link else []),
+        "END:VEVENT", "END:VCALENDAR",
+    ]) + "\r\n"
+
+    button = ("display:inline-block;padding:12px 28px;border-radius:8px;text-decoration:none;"
+              "font-weight:600;font-size:0.95rem;")
+    meet = f"""
+      <p style="margin:0 0 12px;">A consulta é feita por videochamada no Google Meet. À hora marcada, entre por aqui:</p>
+      <p style="text-align:center;margin:0 0 8px;">
+        <a href="{escape(link)}" style="{button}background:#B94448;color:white;">Entrar na videochamada</a></p>
+      <p style="text-align:center;font-size:0.85rem;margin:0 0 20px;">
+        <a href="{escape(link)}" style="color:#B94448;">{escape(link)}</a></p>
+    """ if link else ""
+    html = f"""
+    <div style="background:white;border-radius:8px;padding:20px;margin:16px 0;">
+      {meet}
+      <p style="text-align:center;margin:0 0 8px;">
+        <a href="{escape(gcal)}" style="{button}background:white;color:#B94448;border:1px solid #B94448;">Adicionar ao Google Calendar</a></p>
+      <p style="color:#7A5050;font-size:0.82rem;text-align:center;margin:0;">
+        Usa o Calendário da Apple ou o Outlook? Abra o ficheiro <strong>consulta.ics</strong> em anexo.</p>
+    </div>
+    """
+    return html, ics
+
+
 def send_booking_received_client(booking):
     """Sent right after the client books: the slot is reserved but still awaiting
     the nutritionist's confirmation."""
@@ -233,11 +302,13 @@ def send_booking_received_client(booking):
 
 def send_booking_confirmed_client(booking):
     """Sent when the nutritionist confirms the request from her notification email."""
+    calendar_html, ics = _calendar_links(booking)
     html = _base_style() + f"""
     <h2 style="font-family:Georgia,serif;font-weight:400;color:#2C1A1A;">Consulta Confirmada</h2>
     <p>Olá <strong>{escape(booking.nome)}</strong>,</p>
     <p>Boas notícias! A nutricionista <strong>confirmou</strong> a sua consulta. Guarde os detalhes abaixo.</p>
     {_booking_detail_block(booking)}
+    {calendar_html}
     <p>Para verificar, alterar ou cancelar a sua consulta, aceda a
        <a href="{SITE_URL}/marcar-consulta?tab=verificar&amp;ref={escape(booking.reference)}" style="color:#B94448;">{SITE_URL}/marcar-consulta</a>
        — a referência <strong>{escape(booking.reference)}</strong> já vai pré-preenchida, basta introduzir o email utilizado nesta marcação.</p>
@@ -248,7 +319,7 @@ def send_booking_confirmed_client(booking):
        <span style="color:#7A5050;font-size:0.85rem;">Nutricionista Materno-Infantil &amp; Pediátrica</span></p>
     </div>
     """
-    _send_client(booking, f"Consulta Confirmada — {booking.reference}", html)
+    _send_client(booking, f"Consulta Confirmada — {booking.reference}", html, ics=ics)
 
 
 def send_payment_link_client(booking, url):
@@ -368,11 +439,13 @@ def send_booking_review_client(booking):
 
 
 def send_booking_updated_client(booking):
+    calendar_html, ics = _calendar_links(booking)
     html = _base_style() + f"""
     <h2 style="font-family:Georgia,serif;font-weight:400;color:#2C1A1A;">Consulta Atualizada</h2>
     <p>Olá <strong>{escape(booking.nome)}</strong>,</p>
     <p>Os detalhes da sua consulta foram atualizados. Confirme abaixo os novos dados.</p>
     {_booking_detail_block(booking)}
+    {calendar_html}
     <p>Para verificar, alterar ou cancelar a sua consulta, aceda a
        <a href="{SITE_URL}/marcar-consulta?tab=verificar&amp;ref={escape(booking.reference)}" style="color:#B94448;">{SITE_URL}/marcar-consulta</a>
        — a referência <strong>{escape(booking.reference)}</strong> já vai pré-preenchida, basta introduzir o email utilizado nesta marcação.</p>
@@ -380,7 +453,7 @@ def send_booking_updated_client(booking):
     <p>Com os melhores cumprimentos,<br><strong>Inês Bandarra</strong></p>
     </div>
     """
-    _send_client(booking, f"Consulta Atualizada — {booking.reference}", html)
+    _send_client(booking, f"Consulta Atualizada — {booking.reference}", html, ics=ics)
 
 
 def _action_url(booking, action):

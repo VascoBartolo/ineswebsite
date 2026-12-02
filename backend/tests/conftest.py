@@ -18,6 +18,8 @@ os.environ["DATABASE_URL"] = "sqlite:///" + _db_path.replace("\\", "/")
 
 # Set admin config env BEFORE importing app so its module-level reads pick these up.
 os.environ.setdefault("GOOGLE_CREDENTIALS_FILE", "/nonexistent-so-calendar-is-noop")
+# Set (even empty) so load_dotenv() can't pull a real token from backend/.env into tests.
+os.environ["GOOGLE_OAUTH_REFRESH_TOKEN"] = ""
 os.environ["ADMIN_PASSWORD_HASH"] = generate_password_hash(TEST_PASSWORD)
 os.environ["ADMIN_TOKEN_SECRET"] = "unit-test-secret-key-at-least-32-chars"
 os.environ["ADMIN_COOKIE_SECURE"] = "false"

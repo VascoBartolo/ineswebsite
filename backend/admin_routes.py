@@ -583,6 +583,16 @@ def payment_link(reference):
     return jsonify({"url": url})
 
 
+@admin_bp.route("/bookings/<reference>/meet-link")
+@auth.require_admin
+def meet_link(reference):
+    booking = Booking.query.filter_by(reference=reference.upper()).first()
+    if not booking:
+        return jsonify({"error": "not_found"}), 404
+    # Read from the calendar event, so a Meet Inês changed in Google is what she sees.
+    return jsonify({"url": calendar_service.get_meet_link(booking.google_event_id)})
+
+
 def _unpaid_link(reference):
     booking = Booking.query.filter_by(reference=reference.upper()).first()
     if booking and booking.payment_link and booking.status == "aguarda_pagamento":
