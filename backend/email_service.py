@@ -3,7 +3,7 @@ import smtplib
 from datetime import datetime
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
-from email.utils import formatdate, make_msgid
+from email.utils import formataddr, formatdate, make_msgid
 
 import logging
 import pytz
@@ -78,7 +78,8 @@ def _send(to, subject, html, reply_to=None):
         logger.info("(no SMTP configured) Would send to %s: %s", to, subject)
         return
     msg = MIMEMultipart("alternative")
-    msg["From"] = f"{MAIL_FROM_NAME} <{MAIL_FROM}>"
+    # Encodes only the name; a raw "Nutrição <addr>" got encoded whole, which Resend rejects.
+    msg["From"] = formataddr((MAIL_FROM_NAME, MAIL_FROM))
     msg["To"] = to
     reply_addr = reply_to or REPLY_TO
     if reply_addr:

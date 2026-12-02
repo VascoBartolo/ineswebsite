@@ -152,6 +152,32 @@ def test_smtp_connection_has_a_timeout(app, monkeypatch):
     assert seen.get("timeout") == 15
 
 
+def test_from_header_keeps_address_parseable_with_accented_name(app, monkeypatch):
+    from email import message_from_string
+    from email.header import decode_header, make_header
+    from email.utils import parseaddr
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def starttls(self): pass
+        def login(self, *a): pass
+        def sendmail(self, frm, to, raw): sent.append(raw)
+
+    monkeypatch.setattr(es.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(es, "SMTP_USER", "resend")
+    monkeypatch.setattr(es, "SMTP_PASS", "p")
+    monkeypatch.setattr(es, "MAIL_FROM", "marcacoes@inesbandarranutricao.com")
+    monkeypatch.setattr(es, "MAIL_FROM_NAME", "IB Nutrição")
+    with app.app_context():
+        es.send_booking_cancelled_client(_booking())
+    name, addr = parseaddr(message_from_string(sent[0])["From"])
+    assert addr == "marcacoes@inesbandarranutricao.com"
+    assert str(make_header(decode_header(name))) == "IB Nutrição"
+
+
 # ---- holiday table coverage ----
 
 def test_holiday_table_covers_next_year():
