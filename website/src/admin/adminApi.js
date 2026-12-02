@@ -44,4 +44,5 @@ export const adminApi = {
   paymentLink: (ref) => req(`/bookings/${ref}/payment-link`),
   newPaymentLink: (ref) => req(`/bookings/${ref}/payment-link`, { method: 'POST' }),
   emailPaymentLink: (ref) => req(`/bookings/${ref}/payment-link/email`, { method: 'POST' }),
+  meetLink: (ref) => req(`/bookings/${ref}/meet-link`),
 };

@@ -48,7 +48,7 @@ def sessions(monkeypatch, fake_stripe):
 @pytest.fixture
 def mails(monkeypatch):
     sent = []
-    monkeypatch.setattr(email_service, "_send", lambda to, subject, html, reply_to=None: sent.append((to, subject)))
+    monkeypatch.setattr(email_service, "_send", lambda to, subject, html, reply_to=None, ics=None: sent.append((to, subject)))
     return sent
 
 

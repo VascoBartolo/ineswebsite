@@ -97,7 +97,7 @@ def _booking():
 ])
 def test_client_emails_use_formal_register_and_configured_contact(app, monkeypatch, send):
     sent = []
-    monkeypatch.setattr(es, "_send", lambda to, subject, html, reply_to=None: sent.append(html))
+    monkeypatch.setattr(es, "_send", lambda to, subject, html, reply_to=None, ics=None: sent.append(html))
     with app.app_context():
         send(_booking())
     html = sent[0]
@@ -126,7 +126,7 @@ def test_mainland_time_is_one_hour_ahead_all_year(slot_date):
 
 def test_confirmation_email_states_azores_and_mainland_time(app, monkeypatch):
     sent = []
-    monkeypatch.setattr(es, "_send", lambda to, subject, html, reply_to=None: sent.append(html))
+    monkeypatch.setattr(es, "_send", lambda to, subject, html, reply_to=None, ics=None: sent.append(html))
     with app.app_context():
         es.send_booking_confirmed_client(_booking())
     assert "17:00 (hora dos Açores, UTC−1)" in sent[0]
@@ -135,7 +135,7 @@ def test_confirmation_email_states_azores_and_mainland_time(app, monkeypatch):
 
 def test_new_booking_email_points_to_panel_instead_of_contexto(app, monkeypatch):
     sent = []
-    monkeypatch.setattr(es, "_send", lambda to, subject, html, reply_to=None: sent.append(html))
+    monkeypatch.setattr(es, "_send", lambda to, subject, html, reply_to=None, ics=None: sent.append(html))
     b = _booking()
     b.contexto = "Diabetes gestacional"
     with app.app_context():

@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+import uuid
 import pytz
 from datetime import datetime, date, time, timedelta
 
@@ -10,6 +11,8 @@ logger = logging.getLogger("ibnutricao.calendar")
 
 TIMEZONE = "Atlantic/Azores"
 CALENDAR_ID = os.environ.get("GOOGLE_CALENDAR_ID", "primary")
+# Google rate-limits quick successive writes to one event; the client waits and retries.
+WRITE_RETRIES = 3
 CREDENTIALS_FILE = os.environ.get("GOOGLE_CREDENTIALS_FILE", "/app/credentials.json")
 
 # Working windows per weekday (Mon=0 … Sun=6). A day may have several windows;
@@ -34,16 +37,42 @@ def now_azores():
     return datetime.now(pytz.timezone(TIMEZONE)).replace(tzinfo=None)
 
 
+def _oauth_credentials():
+    """Inês's own Google login, the only way to create Meet links (a service account can't)."""
+    token = os.environ.get("GOOGLE_OAUTH_REFRESH_TOKEN")
+    if not token:
+        return None
+    try:
+        from google.auth.transport.requests import Request
+        from google.oauth2.credentials import Credentials
+
+        creds = Credentials(
+            None,
+            refresh_token=token,
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=os.environ.get("GOOGLE_OAUTH_CLIENT_ID"),
+            client_secret=os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET"),
+        )
+        creds.refresh(Request())
+        return creds
+    except Exception as e:
+        # A revoked token must not blind availability to her calendar: use the service account.
+        logger.error("OAuth refresh failed, falling back to the service account: %s", e)
+        return None
+
+
 def _get_service():
-    if not os.path.exists(CREDENTIALS_FILE):
+    creds = _oauth_credentials()
+    if not creds and not os.path.exists(CREDENTIALS_FILE):
         return None
     try:
         from google.oauth2.service_account import Credentials
         from googleapiclient.discovery import build
 
-        creds = Credentials.from_service_account_file(
-            CREDENTIALS_FILE, scopes=["https://www.googleapis.com/auth/calendar"]
-        )
+        if not creds:
+            creds = Credentials.from_service_account_file(
+                CREDENTIALS_FILE, scopes=["https://www.googleapis.com/auth/calendar"]
+            )
         return build("calendar", "v3", credentials=creds)
     except Exception as e:
         logger.error("Failed to build service: %s", e)
@@ -272,7 +301,7 @@ def get_available_slots(query_date, duration_minutes, all_events, new_location=N
     return available
 
 
-def _event_body(booking):
+def _event_body(booking, meet_link=None):
     tz = pytz.timezone(TIMEZONE)
     start_dt = tz.localize(datetime.combine(booking.slot_date, booking.slot_time))
     end_dt = start_dt + timedelta(minutes=int(booking.duration_minutes))
@@ -288,6 +317,7 @@ def _event_body(booking):
             f"Regime: {regime_info}\n"
             f"Preço: {float(booking.price):.0f}€\n"
             f"Duração: {booking.duration_minutes} min"
+            + (f"\nGoogle Meet: {meet_link}" if meet_link else "")
             # No `contexto`: it can hold health data (RGPD art. 9) and Google is a US
             # processor. The admin panel shows it by reference.
         ),
@@ -296,12 +326,50 @@ def _event_body(booking):
     }
 
 
+def _attach_meet(service, event, booking):
+    """Give an online consultation's event a Google Meet, with its link also in the notes."""
+    if (booking.regime or "").lower() != "online":
+        return
+    try:
+        if not event.get("hangoutLink"):
+            event = service.events().patch(
+                calendarId=CALENDAR_ID, eventId=event["id"], conferenceDataVersion=1,
+                body={"conferenceData": {"createRequest": {
+                    "requestId": uuid.uuid4().hex,
+                    "conferenceSolutionKey": {"type": "hangoutsMeet"},
+                }}},
+            ).execute(num_retries=WRITE_RETRIES)
+        link = event.get("hangoutLink")
+        if link and link not in (event.get("description") or ""):
+            service.events().patch(
+                calendarId=CALENDAR_ID, eventId=event["id"],
+                body={"description": _event_body(booking, link)["description"]},
+            ).execute(num_retries=WRITE_RETRIES)
+    except Exception as e:
+        # The event already exists; only the Meet is missing, so don't fail the booking.
+        logger.error("Meet link for %s failed: %s", booking.reference, e)
+
+
+def get_meet_link(event_id):
+    if not event_id:
+        return None
+    service = _get_service()
+    if not service:
+        return None
+    try:
+        return service.events().get(calendarId=CALENDAR_ID, eventId=event_id).execute().get("hangoutLink")
+    except Exception as e:
+        logger.error("Get event error: %s", e)
+        return None
+
+
 def create_event(booking):
     service = _get_service()
     if not service:
         return None
     try:
         result = service.events().insert(calendarId=CALENDAR_ID, body=_event_body(booking)).execute()
+        _attach_meet(service, result, booking)
         return result.get("id")
     except Exception as e:
         logger.error("Create event error: %s", e)
@@ -329,7 +397,9 @@ def update_event(event_id, booking):
     try:
         result = service.events().update(
             calendarId=CALENDAR_ID, eventId=event_id, body=_event_body(booking)
-        ).execute()
+        ).execute(num_retries=WRITE_RETRIES)
+        # conferenceDataVersion 0 keeps the existing Meet; this re-adds its link to the notes.
+        _attach_meet(service, result, booking)
         return result.get("id")
     except Exception as e:
         logger.error("Update event error: %s; recreating.", e)
