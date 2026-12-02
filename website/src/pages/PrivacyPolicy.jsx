@@ -335,8 +335,8 @@ export default function PrivacyPolicy() {
           complementares de segurança. É o caso da Stripe, cujo grupo pode tratar dados de
           pagamento nos Estados Unidos ao abrigo do Quadro de Privacidade de Dados UE-EUA e de
           Cláusulas Contratuais Tipo, e da Resend, que trata nos Estados Unidos os dados dos
-          e-mails enviados (endereço, nome e conteúdo da mensagem) ao abrigo de Cláusulas
-          Contratuais Tipo.
+          e-mails enviados (endereço, nome e conteúdo da mensagem) ao abrigo do Quadro de
+          Privacidade de Dados UE-EUA e, subsidiariamente, de Cláusulas Contratuais Tipo.
         </p>
       </section>
 
