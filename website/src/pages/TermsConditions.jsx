@@ -121,14 +121,14 @@ export function TermsBody({ linkTarget }) {
             um período máximo de 35 minutos;
           </li>
           <li>
-            submetido o pedido, é atribuída uma <strong>referência de marcação</strong> e enviado
-            um e-mail de receção. A marcação fica no estado <em>pendente</em> e o horário fica
-            reservado;
+            submetido o pedido, é atribuída uma <strong>referência de marcação</strong> e, nas
+            consultas online, enviado um e-mail de receção. A marcação fica no estado{' '}
+            <em>pendente</em> e o horário fica reservado;
           </li>
           <li>
             a nutricionista aprecia o pedido e <strong>confirma</strong> ou solicita{' '}
             <strong>alteração</strong> do horário. Só com a confirmação a consulta se considera
-            agendada, sendo enviado o respetivo e-mail;
+            agendada, sendo enviado o respetivo e-mail nas consultas online;
           </li>
           <li>
             se for solicitada alteração, a marcação passa ao estado <em>necessita alteração</em>{' '}
@@ -137,6 +137,11 @@ export function TermsBody({ linkTarget }) {
             totalidade.
           </li>
         </ul>
+        <p>
+          Nas consultas presenciais não são enviados e-mails: a nutricionista contacta
+          diretamente o utilizador, pelo telefone ou e-mail indicados, para confirmar, alterar
+          ou cancelar a consulta.
+        </p>
         <p>
           A disponibilidade apresentada é indicativa e depende da agenda em tempo real. Um
           horário pode deixar de estar disponível entre a seleção e a submissão do formulário,
