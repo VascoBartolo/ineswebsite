@@ -31,10 +31,10 @@ export const PRACTICE_LOCATIONS = [
 export const PRACTICE_REGION = 'Angra do Heroísmo, Ilha Terceira, Açores, Portugal';
 
 // Shown as "last updated" on both pages. Update whenever the text changes.
-export const LAST_UPDATED = '27 de outubro de 2026';
+export const LAST_UPDATED = '1 de dezembro de 2026';
 // Version of the Terms + Privacy Policy a client accepts when booking; recorded on
 // each booking. Bump with LAST_UPDATED, in lockstep with backend/legal.py.
-export const TERMS_VERSION = '2026-10-27';
+export const TERMS_VERSION = '2026-12-01';
 
 // Minimum notice, in hours, for a client cancellation to be refunded (Terms §8).
 // Must match CANCELLATION_NOTICE_HOURS in backend/legal.py, which enforces it.

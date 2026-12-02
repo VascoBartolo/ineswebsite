@@ -276,9 +276,14 @@ export default function PrivacyPolicy() {
             armazenamento dos dados de marcação.
           </li>
           <li>
-            <strong>Fornecedor de correio eletrónico</strong> — envio dos e-mails transacionais
-            de marcação, confirmação, alteração e cancelamento, e receção das mensagens do
-            formulário de contacto.
+            <strong>Resend (Plus Five Five, Inc., Estados Unidos)</strong> — envio dos e-mails
+            transacionais de marcação, confirmação, pagamento, alteração e cancelamento, a
+            partir do endereço marcacoes@inesbandarranutricao.com, e encaminhamento das
+            mensagens do formulário de contacto para a nutricionista.
+          </li>
+          <li>
+            <strong>Fornecedor de correio eletrónico</strong> — receção das mensagens do
+            formulário de contacto e das respostas aos e-mails enviados.
           </li>
           <li>
             <strong>Google (Google Calendar)</strong> — a agenda profissional é gerida no Google
@@ -327,7 +332,9 @@ export default function PrivacyPolicy() {
           Tipo aprovadas nos termos do artigo 46.º do RGPD, acompanhadas de medidas
           complementares de segurança. É o caso da Stripe, cujo grupo pode tratar dados de
           pagamento nos Estados Unidos ao abrigo do Quadro de Privacidade de Dados UE-EUA e de
-          Cláusulas Contratuais Tipo.
+          Cláusulas Contratuais Tipo, e da Resend, que trata nos Estados Unidos os dados dos
+          e-mails enviados (endereço, nome e conteúdo da mensagem) ao abrigo de Cláusulas
+          Contratuais Tipo.
         </p>
       </section>
 
