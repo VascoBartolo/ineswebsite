@@ -207,6 +207,38 @@ export function TermsBody({ linkTarget }) {
           </li>
         </ul>
         <p>
+          <strong>Consultas online marcadas pela nutricionista.</strong> Quando a consulta é
+          marcada diretamente pela nutricionista, o pagamento não é efetuado no momento da
+          marcação: o utilizador recebe por e-mail um <strong>link de pagamento</strong>, que
+          abre a mesma página segura da Stripe. Nestes casos:
+        </p>
+        <ul>
+          <li>
+            o horário fica reservado até ao <strong>prazo de pagamento</strong> indicado no
+            e-mail, que termina 48 horas antes da consulta ou, se o link for enviado com menos
+            de 72 horas de antecedência, 24 horas após o seu envio, sem nunca ultrapassar a
+            hora da consulta;
+          </li>
+          <li>
+            o link pode ser utilizado a qualquer momento até ao fim do prazo. Se a nutricionista
+            enviar um novo link, o anterior deixa de ser válido e o prazo mantém-se;
+          </li>
+          <li>
+            o valor é cobrado no momento do pagamento, que <strong>confirma a
+            consulta</strong>, sem necessidade de nova confirmação pela nutricionista;
+          </li>
+          <li>
+            se o pagamento não tiver sido efetuado 24 horas antes do fim do prazo (em regra, 72
+            horas antes da consulta), é enviado um lembrete por e-mail, sempre que haja tempo
+            para tal;
+          </li>
+          <li>
+            terminado o prazo sem pagamento, a marcação é <strong>cancelada
+            automaticamente</strong>, o horário é libertado e o utilizador é informado por
+            e-mail, sem qualquer encargo.
+          </li>
+        </ul>
+        <p>
           <strong>Consultas presenciais.</strong> O pagamento é efetuado no local da consulta,
           nos termos acordados, não sendo processado pelo site.
         </p>
