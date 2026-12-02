@@ -221,6 +221,10 @@ export default function EditBookingModal({ booking, create = false, locations = 
               <option value="pendente">Pendente</option><option value="confirmado">Confirmado</option><option value="revisao">Necessita Alteração</option><option value="cancelado">Cancelado</option>
             </select></div>}
         </div>
+        {!create && booking.contexto && (
+          <div className="fld" style={{ marginTop: 14 }}><label htmlFor="em-contexto">Contexto (indicado pelo cliente)</label>
+            <textarea id="em-contexto" readOnly rows={4} value={booking.contexto} /></div>
+        )}
         {create && form.regime === 'online' && (
           <label htmlFor="em-paylink" className={`modal-option${payLink ? ' on' : ''}`}>
             <input id="em-paylink" type="checkbox" checked={payLink} onChange={(e) => setPayLink(e.target.checked)} disabled={busy || !!linkUrl} />

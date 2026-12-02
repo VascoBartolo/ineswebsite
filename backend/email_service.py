@@ -434,7 +434,8 @@ def _nutritionist_payment_note(booking):
 
 
 def send_nutritionist_new_booking(booking):
-    ctx = f"<tr><td style='padding:5px 0;color:#7A5050;font-size:0.85rem;'>Contexto</td><td style='padding:5px 0;'>{escape(booking.contexto)}</td></tr>" if booking.contexto else ""
+    # Not the text itself: it can hold health data (RGPD art. 9) and email leaves the EEA.
+    ctx = "<tr><td style='padding:5px 0;color:#7A5050;font-size:0.85rem;'>Contexto</td><td style='padding:5px 0;'>Indicado pelo cliente — ver no painel de administração</td></tr>" if booking.contexto else ""
     html = _base_style() + f"""
     <h2 style="font-family:Georgia,serif;font-weight:400;color:#B94448;">Nova Marcação Recebida</h2>
     {_booking_detail_block(booking)}
