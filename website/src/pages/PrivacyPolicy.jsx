@@ -145,7 +145,9 @@ export default function PrivacyPolicy() {
           anulado), o meio utilizado (por exemplo, cartão ou MB WAY), os valores pagos e
           reembolsados, as respetivas datas e os identificadores técnicos atribuídos pela
           Stripe. É também registada a data e a versão dos Termos e Condições e desta Política
-          aceites no momento da marcação.
+          aceites no momento da marcação. Quando a nutricionista envia um link de pagamento, é
+          ainda registada a data e a hora em que o botão «Pagar» é premido, para acompanhar
+          o pagamento dentro do prazo.
         </p>
       </section>
 
@@ -172,7 +174,7 @@ export default function PrivacyPolicy() {
                 <td>Artigo 9.º, n.º 2, al. h) — prestação de cuidados de saúde por profissional sujeita a segredo</td>
               </tr>
               <tr>
-                <td>Envio de e-mails transacionais (marcação recebida, confirmação, alteração, cancelamento)</td>
+                <td>Envio de e-mails transacionais nas consultas online (marcação recebida, confirmação, pagamento, alteração, cancelamento)</td>
                 <td>Nome, e-mail, dados da marcação</td>
                 <td>Artigo 6.º, n.º 1, al. b) — execução do contrato</td>
               </tr>
@@ -188,7 +190,7 @@ export default function PrivacyPolicy() {
               </tr>
               <tr>
                 <td>Processamento do pagamento das consultas online, cativações e reembolsos</td>
-                <td>Nome, e-mail, valor, referência da marcação, estado e meio de pagamento</td>
+                <td>Nome, e-mail, valor, referência da marcação, estado e meio de pagamento, data do clique em «Pagar»</td>
                 <td>Artigo 6.º, n.º 1, al. b) — execução do contrato</td>
               </tr>
               <tr>
