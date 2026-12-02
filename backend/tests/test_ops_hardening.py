@@ -133,6 +133,17 @@ def test_confirmation_email_states_azores_and_mainland_time(app, monkeypatch):
     assert "18:00 em Portugal continental" in sent[0]
 
 
+def test_new_booking_email_points_to_panel_instead_of_contexto(app, monkeypatch):
+    sent = []
+    monkeypatch.setattr(es, "_send", lambda to, subject, html, reply_to=None: sent.append(html))
+    b = _booking()
+    b.contexto = "Diabetes gestacional"
+    with app.app_context():
+        es.send_nutritionist_new_booking(b)
+    assert "Diabetes gestacional" not in sent[0]
+    assert "ver no painel" in sent[0]
+
+
 def test_smtp_connection_has_a_timeout(app, monkeypatch):
     seen = {}
 

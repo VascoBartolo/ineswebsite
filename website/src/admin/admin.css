@@ -84,14 +84,15 @@
 .filters .grow { grid-column: span 2; }
 .fld { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .fld label, .fld .fld-label { font-size: .63rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
-.fld input, .fld select {
+.fld input, .fld select, .fld textarea {
   padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px;
   font-size: .85rem; background: #fff; color: var(--dark); font-family: inherit;
   width: 100%; min-width: 0; max-width: 100%;
+  resize: vertical;
 }
 /* Date inputs have a wide intrinsic size; keep them inside their grid cell. */
 .fld input[type="date"] { -webkit-appearance: none; appearance: none; }
-.fld input:focus, .fld select:focus { outline: none; border-color: var(--red); }
+.fld input:focus, .fld select:focus, .fld textarea:focus { outline: none; border-color: var(--red); }
 
 /* Segmented control (group-by) */
 .seg { display: flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: #fff; }
