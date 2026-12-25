@@ -19,14 +19,17 @@ logging.basicConfig(
 )
 logger = logging.getLogger("ibnutricao")
 
-from models import db, Booking, generate_unique_reference, utcnow
+from models import (
+    db, Booking, Client, MAX_CHILDREN_PER_BOOKING, age_months, find_or_create_child,
+    find_or_create_client, generate_unique_reference, utcnow,
+)
 import calendar_service
 import email_service
 import legal
 import payments
 from validation import (
     BOOKING_LIMITS, CLINICS, EMAIL_RE, REGIMES, SUJEITOS, TIPOS_CONSULTA,
-    BadInput, choice, int_arg, json_body, parse_date, parse_time, s, too_long,
+    BadInput, _canon, choice, int_arg, json_body, parse_children, parse_date, parse_time, s, too_long,
 )
 
 load_dotenv()
@@ -137,14 +140,16 @@ def log_request(response):
 # ---- Business logic ----
 
 
-def compute_price(is_first: bool, regime: str) -> float:
+def compute_price(is_first: bool, regime: str, n_children: int = 1) -> float:
     """
     Presencial: primeira=55€, seguimento=50€
     Online:     always 50€ regardless of first/following
+    Two siblings in one consultation: +10€ (65€ / 60€ presencial, 60€ online).
     """
+    extra = 10.0 if n_children == 2 else 0.0
     if regime.lower() == "presencial":
-        return 55.0 if is_first else 50.0
-    return 50.0
+        return (55.0 if is_first else 50.0) + extra
+    return 50.0 + extra
 
 
 def compute_duration(sujeito: str, is_first: bool) -> int:
@@ -272,7 +277,10 @@ def booking_from_form(data, status):
     idade = str(idade).strip() if isinstance(idade, (str, int)) and not isinstance(idade, bool) else ""
     values = {f: s(data, f) for f in ("sujeito", "tipo_consulta", "regime", "nome", "email", "contacto")}
     values["idade"] = idade
-    required = ["sujeito", "tipo_consulta", "regime", "nome", "idade", "email", "contacto", "slot_date", "slot_time"]
+    required = ["sujeito", "tipo_consulta", "regime", "nome", "email", "contacto", "slot_date", "slot_time"]
+    # A baby's age is computed from its birth date; only adults type theirs.
+    if _canon(values["sujeito"]) != _canon("bebé"):
+        required.append("idade")
     missing = [f for f in required if not (values[f] if f in values else data.get(f))]
     if missing:
         raise BadInput(f"missing fields: {', '.join(missing)}")
@@ -300,7 +308,11 @@ def booking_from_form(data, status):
     slot_date = parse_date(data["slot_date"])
     slot_time = parse_time(data["slot_time"])
 
-    price = compute_price(is_first, regime)
+    children = parse_children(data.get("criancas"), MAX_CHILDREN_PER_BOOKING) if sujeito == "bebé" else []
+    if children:
+        values["idade"] = " / ".join(f"{age_months(birth, slot_date)} meses" for _, birth in children)
+
+    price = compute_price(is_first, regime, len(children) or 1)
     duration = compute_duration(sujeito, is_first)
     new_location = (regime, local_consulta_val)
 
@@ -318,7 +330,10 @@ def booking_from_form(data, status):
     if slot_time.strftime("%H:%M") not in available:
         raise SlotUnavailable()
 
+    client = find_or_create_client(values["email"], values["nome"], values["contacto"])
     return Booking(
+        client=client,
+        children=[find_or_create_child(client, nome, birth) for nome, birth in children],
         reference=generate_unique_reference(),
         sujeito=sujeito,
         tipo_consulta=tipo_consulta,
@@ -424,6 +439,15 @@ def contact():
     return jsonify({"message": "sent"}), 200
 
 
+def _client_booking(reference, email):
+    """The booking with this reference, if `email` is the one typed on it or the
+    client's current one (the admin may have corrected it on the profile)."""
+    return Booking.query.outerjoin(Client).filter(
+        Booking.reference == reference.upper(),
+        db.or_(db.func.lower(Booking.email) == email, Client.email == email),
+    ).first()
+
+
 @app.route("/api/bookings/lookup", methods=["POST"])
 @limiter.limit("20 per minute")
 def lookup():
@@ -436,10 +460,7 @@ def lookup():
     if not reference or not email:
         return jsonify({"error": "reference and email required"}), 400
 
-    booking = Booking.query.filter(
-        Booking.reference == reference,
-        db.func.lower(Booking.email) == email,
-    ).first()
+    booking = _client_booking(reference, email)
 
     if not booking:
         return jsonify({"error": "not_found", "message": "Marcação não encontrada."}), 404
@@ -453,10 +474,7 @@ def cancel_booking(reference):
     data = json_body()
     email = s(data, "email").lower()
 
-    booking = Booking.query.filter(
-        Booking.reference == reference.upper(),
-        db.func.lower(Booking.email) == email,
-    ).first()
+    booking = _client_booking(reference, email)
 
     if not booking:
         return jsonify({"error": "not_found"}), 404
@@ -502,10 +520,7 @@ def edit_request(reference):
     if len(message) > 2000:
         return jsonify({"error": "field_too_long", "field": "message"}), 400
 
-    booking = Booking.query.filter(
-        Booking.reference == reference.upper(),
-        db.func.lower(Booking.email) == email,
-    ).first()
+    booking = _client_booking(reference, email)
 
     if not booking:
         return jsonify({"error": "not_found"}), 404

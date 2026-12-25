@@ -3,9 +3,13 @@ from datetime import timedelta
 
 import stripe
 from flask import Blueprint, request, jsonify
+from werkzeug.exceptions import NotFound
 
 import auth
-from models import db, Booking, LoginAttempt, generate_unique_reference, utcnow
+from models import (
+    db, Booking, Child, Client, LoginAttempt, MAX_CHILDREN_PER_BOOKING, age_months,
+    find_or_create_client, generate_unique_reference, utcnow,
+)
 import stats as stats_mod
 import calendar_service
 import email_service
@@ -92,6 +96,11 @@ def _booking_admin_dict(b):
     d["paid_in_full"] = bool(b.paid_manually or (
         b.payment_status == "paid" and b.amount_paid is not None and b.amount_paid >= b.price
     )) if (b.regime or "").lower() == "online" else None
+    c = b.client
+    d["client"] = {"id": c.id, "nome": c.nome, "email": c.email, "contacto": c.contacto} if c else None
+    d["children"] = [{"id": k.id, "nome": k.nome} for k in b.children]
+    # What the unauthenticated form typed differs from the profile: hers to check.
+    d["client_mismatch"] = bool(c and c.nome and (b.nome != c.nome or b.contacto != c.contacto))
     return d
 
 
@@ -131,6 +140,10 @@ def _purge_expired_bookings():
         Booking.amount_paid.is_(None),
         Booking.paid_manually.isnot(True),
     ).delete(synchronize_session=False)
+    # A client left with no bookings goes too, once it is as old as the rule.
+    # ORM deletes, not a bulk one, so its children cascade on SQLite as well.
+    for client in Client.query.filter(~Client.bookings.any(), Client.created_at < utcnow() - UNCONFIRMED_RETENTION):
+        db.session.delete(client)
     db.session.commit()
 
 
@@ -338,6 +351,32 @@ def _clean_fields(data):
     return out
 
 
+def _id(value, field):
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise BadInput(f"invalid_{field}", field)
+    return value
+
+
+def _link_client(booking, data):
+    """Apply `client_id` and `child_ids` (0..2 children of that client) from `data`."""
+    if data.get("client_id") is not None:
+        client = db.session.get(Client, _id(data["client_id"], "client_id"))
+        if not client:
+            raise BadInput("invalid_client_id", "client_id")
+        booking.client = client
+    if "child_ids" in data:
+        ids = data["child_ids"] or []
+        if not isinstance(ids, list) or len(ids) > MAX_CHILDREN_PER_BOOKING:
+            raise BadInput("invalid_child_ids", "child_ids")
+        mine = {k.id: k for k in booking.client.children}
+        if any(_id(i, "child_ids") not in mine for i in ids):
+            raise BadInput("invalid_child_ids", "child_ids")
+        booking.children = [mine[i] for i in dict.fromkeys(ids)]
+    else:
+        # A booking moved to another client cannot keep the old client's children.
+        booking.children = [k for k in booking.children if k.client_id == booking.client.id]
+
+
 def _parse_is_first(value):
     """Three-state: True (primeira), False (seguimento), None (not recorded).
 
@@ -381,6 +420,9 @@ def create_booking_admin():
         return jsonify({"error": "payments_unavailable"}), 503
 
     booking = Booking(
+        # From a profile (client_id) the booking joins that client; else by email.
+        client=None if data.get("client_id") is not None
+        else find_or_create_client(fields["email"], fields["nome"], fields["contacto"]),
         reference=generate_unique_reference(),
         sujeito=fields["sujeito"],
         tipo_consulta=fields["tipo_consulta"],
@@ -399,6 +441,9 @@ def create_booking_admin():
         status=fields["status"],
         paid_manually=fields.get("paid_manually") if fields["regime"].lower() == "online" else None,
     )
+    db.session.add(booking)
+    with db.session.no_autoflush:  # client_id is set only inside, so no flush before it
+        _link_client(booking, data)
     if payment_link:
         # No Checkout yet: the client's link opens one when clicked (payments.pay_url).
         payments.start_link(booking)
@@ -453,6 +498,10 @@ def edit_booking(reference):
     # The admin chooses per-save whether the client is emailed the new details.
     notify = bool(data.get("notify", True))
     fields = _clean_fields(data)
+    # Before the capture below, so a bad client or child id never follows a charge.
+    # Nothing is committed on an error: the session is rolled back at teardown.
+    if booking.client:
+        _link_client(booking, data)
     # Moving a booking into confirmado is when a held payment is charged.
     if fields.get("status") == "confirmado" and booking.status != "confirmado":
         try:
@@ -639,5 +688,200 @@ def delete_booking_admin(reference):
     if booking.google_event_id:
         calendar_service.delete_event(booking.google_event_id)
     db.session.delete(booking)
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
+# ---- Clientes ----
+
+CLIENT_LIMITS = {"nome": 200, "email": 200, "contacto": 50, "notas": 5000}
+
+
+def _today():
+    return calendar_service.now_azores().date()
+
+
+def _child_dict(k, today):
+    return {"id": k.id, "nome": k.nome, "notas": k.notas,
+            "data_nascimento": k.data_nascimento.isoformat() if k.data_nascimento else None,
+            "idade_meses": age_months(k.data_nascimento, today) if k.data_nascimento else None}
+
+
+def _client_dict(c, full=False):
+    today = _today()
+    live = [b for b in c.bookings if b.status != "cancelado"]
+    upcoming = sorted((b for b in live if b.slot_date >= today), key=lambda b: (b.slot_date, b.slot_time))
+    d = {
+        "id": c.id, "nome": c.nome, "email": c.email, "contacto": c.contacto, "notas": c.notas,
+        "created_at": c.created_at.isoformat() if c.created_at else None,
+        "por_completar": not c.nome,
+        "children": [_child_dict(k, today) for k in c.children],
+        "booking_count": len(c.bookings),
+        "next_booking": ({"reference": upcoming[0].reference, "slot_date": upcoming[0].slot_date.isoformat(),
+                          "slot_time": upcoming[0].slot_time.strftime("%H:%M")} if upcoming else None),
+        "pendentes": sum(b.status in ("pendente", "aguarda_pagamento") for b in live),
+        "por_pagar": sum((b.regime or "").lower() == "online" and not _booking_admin_dict(b)["paid_in_full"]
+                         for b in live),
+    }
+    if full:
+        rows = sorted(c.bookings, key=lambda b: (b.slot_date, b.slot_time), reverse=True)
+        d["bookings"] = [_booking_admin_dict(b) for b in rows]
+    return d
+
+
+def _clean_client(data, partial):
+    out = {}
+    for f in ("nome", "contacto", "notas"):
+        if f in data:
+            v = data[f]
+            if v is not None and not isinstance(v, str):
+                raise BadInput("invalid_field", f)
+            out[f] = (v or "").strip() or None
+    if "email" in data or not partial:
+        email = data.get("email").strip().lower() if isinstance(data.get("email"), str) else ""
+        if not EMAIL_RE.match(email):
+            raise BadInput("invalid_email", "email")
+        out["email"] = email
+    if not partial and not out.get("nome"):
+        raise BadInput("empty_field", "nome")
+    field = too_long(out, CLIENT_LIMITS)
+    if field:
+        raise BadInput("field_too_long", field)
+    return out
+
+
+def _email_taken(email, client_id=None):
+    other = Client.query.filter_by(email=email).first()
+    return other is not None and other.id != client_id
+
+
+def _get_client(client_id):
+    client = db.session.get(Client, client_id)
+    if not client:
+        raise NotFound()
+    return client
+
+
+@admin_bp.route("/clients")
+@auth.require_admin
+def list_clients():
+    q = Client.query.options(db.selectinload(Client.bookings), db.selectinload(Client.children))
+    search = request.args.get("q", "").strip().lower()
+    if search:
+        escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like = f"%{escaped}%"
+        q = q.filter(db.or_(
+            db.func.lower(Client.nome).like(like),
+            Client.email.like(like),
+            Client.contacto.like(like),
+            Client.children.any(db.func.lower(Child.nome).like(like)),
+        ))
+    # shortcut: no paging, fine for a practice of tens of families; page like
+    # /bookings once it passes a few hundred clients.
+    rows = q.order_by(Client.nome.is_(None).desc(), db.func.lower(Client.nome), Client.id).limit(500).all()
+    return jsonify({"clients": [_client_dict(c) for c in rows]})
+
+
+@admin_bp.route("/clients/<int:client_id>")
+@auth.require_admin
+def get_client(client_id):
+    return jsonify({"client": _client_dict(_get_client(client_id), full=True)})
+
+
+@admin_bp.route("/clients", methods=["POST"])
+@auth.require_admin
+def create_client():
+    fields = _clean_client(json_body(), partial=False)
+    if _email_taken(fields["email"]):
+        return jsonify({"error": "email_taken"}), 409
+    client = Client(**fields)
+    db.session.add(client)
+    db.session.commit()
+    return jsonify({"client": _client_dict(client, full=True)}), 201
+
+
+@admin_bp.route("/clients/<int:client_id>", methods=["PUT"])
+@auth.require_admin
+def edit_client(client_id):
+    client = _get_client(client_id)
+    fields = _clean_client(json_body(), partial=True)
+    if "email" in fields and _email_taken(fields["email"], client.id):
+        return jsonify({"error": "email_taken"}), 409
+    for field, value in fields.items():
+        setattr(client, field, value)
+    db.session.commit()
+    return jsonify({"client": _client_dict(client, full=True)})
+
+
+@admin_bp.route("/clients/<int:client_id>", methods=["DELETE"])
+@auth.require_admin
+def delete_client(client_id):
+    client = _get_client(client_id)
+    # Bookings carry payments and calendar events: she deletes those one by one first.
+    if client.bookings:
+        return jsonify({"error": "has_bookings"}), 409
+    db.session.delete(client)
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
+def _clean_child(data, partial):
+    out = {}
+    if "nome" in data or not partial:
+        nome = data.get("nome").strip() if isinstance(data.get("nome"), str) else ""
+        if not nome:
+            raise BadInput("empty_field", "nome")
+        out["nome"] = nome
+    if "data_nascimento" in data:
+        raw = data["data_nascimento"]
+        birth = parse_date(raw, "data_nascimento") if raw else None
+        if birth and birth > _today():
+            raise BadInput("invalid_data_nascimento", "data_nascimento")
+        out["data_nascimento"] = birth
+    if "notas" in data:
+        if data["notas"] is not None and not isinstance(data["notas"], str):
+            raise BadInput("invalid_field", "notas")
+        out["notas"] = (data["notas"] or "").strip() or None
+    field = too_long(out, {"nome": 200, "notas": 5000})
+    if field:
+        raise BadInput("field_too_long", field)
+    return out
+
+
+def _get_child(client, child_id):
+    child = next((k for k in client.children if k.id == child_id), None)
+    if not child:
+        raise NotFound()
+    return child
+
+
+@admin_bp.route("/clients/<int:client_id>/children", methods=["POST"])
+@auth.require_admin
+def create_child(client_id):
+    client = _get_client(client_id)
+    client.children.append(Child(**_clean_child(json_body(), partial=False)))
+    db.session.commit()
+    return jsonify({"client": _client_dict(client, full=True)}), 201
+
+
+@admin_bp.route("/clients/<int:client_id>/children/<int:child_id>", methods=["PUT"])
+@auth.require_admin
+def edit_child(client_id, child_id):
+    client = _get_client(client_id)
+    child = _get_child(client, child_id)
+    for field, value in _clean_child(json_body(), partial=True).items():
+        setattr(child, field, value)
+    db.session.commit()
+    return jsonify({"client": _client_dict(client, full=True)})
+
+
+@admin_bp.route("/clients/<int:client_id>/children/<int:child_id>", methods=["DELETE"])
+@auth.require_admin
+def delete_child(client_id, child_id):
+    client = _get_client(client_id)
+    child = _get_child(client, child_id)
+    if child.bookings:
+        return jsonify({"error": "has_bookings"}), 409
+    db.session.delete(child)
     db.session.commit()
     return jsonify({"ok": True})

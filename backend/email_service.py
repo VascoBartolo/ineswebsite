@@ -114,7 +114,7 @@ def _send_client(booking, subject, html, ics=None):
     if (booking.regime or "").lower() != "online":
         logger.info("Presencial %s: client email not sent (%s)", booking.reference, subject)
         return
-    _send(booking.email, subject, html, ics=ics)
+    _send(booking.recipient, subject, html, ics=ics)
 
 
 def _base_style():
@@ -509,6 +509,8 @@ def _nutritionist_payment_note(booking):
 def send_nutritionist_new_booking(booking):
     # Not the text itself: it can hold health data (RGPD art. 9) and email leaves the EEA.
     ctx = "<tr><td style='padding:5px 0;color:#7A5050;font-size:0.85rem;'>Contexto</td><td style='padding:5px 0;'>Indicado pelo cliente — ver no painel de administração</td></tr>" if booking.contexto else ""
+    kids = (f"<tr><td style='padding:5px 0;color:#7A5050;font-size:0.85rem;'>Criança(s)</td>"
+            f"<td style='padding:5px 0;'>{escape(booking.patient_label)}</td></tr>") if booking.children else ""
     html = _base_style() + f"""
     <h2 style="font-family:Georgia,serif;font-weight:400;color:#B94448;">Nova Marcação Recebida</h2>
     {_booking_detail_block(booking)}
@@ -518,6 +520,7 @@ def send_nutritionist_new_booking(booking):
             <td style="padding:5px 0;font-weight:600;">{escape(booking.nome)}</td></tr>
         <tr><td style="padding:5px 0;color:#7A5050;font-size:0.85rem;">Idade</td>
             <td style="padding:5px 0;">{_fmt_idade(booking)}</td></tr>
+        {kids}
         <tr><td style="padding:5px 0;color:#7A5050;font-size:0.85rem;">Email</td>
             <td style="padding:5px 0;">{escape(booking.email)}</td></tr>
         <tr><td style="padding:5px 0;color:#7A5050;font-size:0.85rem;">Contacto</td>

@@ -309,7 +309,7 @@ def _event_body(booking, meet_link=None):
     if booking.local_consulta:
         regime_info = f"{booking.regime} — {booking.local_consulta}"
     return {
-        "summary": f"[IB] {booking.nome} — {booking.tipo_consulta}",
+        "summary": f"[IB] {booking.patient_label} — {booking.tipo_consulta}",
         "description": (
             f"Referência: {booking.reference}\n"
             f"Email: {booking.email}\n"
