@@ -19,11 +19,16 @@ import {
 // Saturday slots for these); this only keeps the stated opening hours honest.
 const NO_SATURDAY_CLINICS = ['Centro de Psicologia Flávia Bessa (Angra do Heroísmo)'];
 
-function getPrice(isFirst, regime) {
+// Mirrors compute_price in backend/app.py: two siblings in one consultation cost 10€ more.
+function getPrice(isFirst, regime, nKids = 1) {
   if (!regime) return null;
-  if (regime.toLowerCase() === 'presencial') return isFirst ? 55 : 50;
-  return 50; // online: always 50€
+  const extra = nKids === 2 ? 10 : 0;
+  if (regime.toLowerCase() === 'presencial') return (isFirst ? 55 : 50) + extra;
+  return 50 + extra; // online: the same for first and follow-up
 }
+
+const emptyChild = { nome: '', dataNascimento: '' };
+const todayIso = () => new Date().toLocaleDateString('sv-SE');
 
 function getDuration(sujeito, isFirst) {
   return isFirst ? 60 : 45;
@@ -239,11 +244,14 @@ function StepIndicator({ current, total }) {
   );
 }
 
+// Children only count for a baby consultation.
+const nKids = form => (form.sujeito === 'bebé' ? form.criancas.length : 1);
+
 // ---- Booking Summary Bar ----
 
 function SummaryBar({ form }) {
   const isFirst = form.primeiraConsulta === 'primeira';
-  const price = getPrice(isFirst, form.regime);
+  const price = getPrice(isFirst, form.regime, nKids(form));
   const duration = getDuration(form.sujeito, isFirst);
   const localLabel = form.regime === 'presencial' ? form.localConsulta : 'Online';
   return (
@@ -272,6 +280,7 @@ const emptyForm = {
   slotTime: '',
   nome: '',
   idade: '',
+  criancas: [emptyChild],
   email: '',
   contacto: '',
   contexto: '',
@@ -379,11 +388,19 @@ export default function BookingPage() {
     if (step === 1) return !!(form.sujeito && form.tipoConsulta && form.primeiraConsulta);
     if (step === 2) return !!(form.regime && (form.regime === 'online' || form.localConsulta));
     if (step === 3) return !!form.slotDate && slotChosen;
-    if (step === 4) return !!(form.nome && form.idade && form.email && form.contacto && form.termsAccepted);
+    const aboutWho = isBaby ? form.criancas.every(c => c.nome.trim() && c.dataNascimento) : !!form.idade.trim();
+    if (step === 4) return !!(form.nome && aboutWho && form.email && form.contacto && form.termsAccepted);
     return false;
   }
 
   const isOnline = form.regime === 'online';
+  const isBaby = form.sujeito === 'bebé';
+  const kids = nKids(form);
+  const priceNow = getPrice(isFirst, form.regime, kids);
+
+  function setChild(i, key, value) {
+    setForm(prev => ({ ...prev, criancas: prev.criancas.map((c, j) => (j === i ? { ...c, [key]: value } : c)) }));
+  }
 
   function setField(key, value) {
     setForm(prev => ({ ...prev, [key]: value }));
@@ -407,7 +424,9 @@ export default function BookingPage() {
           slot_date: form.slotDate,
           slot_time: form.slotTime,
           nome: form.nome,
-          idade: form.idade.trim(),
+          ...(isBaby
+            ? { criancas: form.criancas.map(c => ({ nome: c.nome.trim(), data_nascimento: c.dataNascimento })) }
+            : { idade: form.idade.trim() }),
           email: form.email,
           contacto: form.contacto,
           contexto: form.contexto || undefined,
@@ -718,6 +737,29 @@ export default function BookingPage() {
                         </motion.div>
                       )}
 
+                      {form.tipoConsulta && isBaby && (
+                        <motion.div className="form-section" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+                          <p className="field-label" id="lbl-kids">Quantas crianças vêm à consulta?</p>
+                          <div className="choice-cards" role="group" aria-labelledby="lbl-kids">
+                            {[1, 2].map(n => (
+                              <button
+                                key={n}
+                                type="button"
+                                className={`choice-card ${kids === n ? 'selected' : ''}`}
+                                aria-pressed={kids === n}
+                                onClick={() => setForm(prev => ({
+                                  ...prev,
+                                  criancas: n === 1 ? prev.criancas.slice(0, 1) : [prev.criancas[0], prev.criancas[1] || emptyChild],
+                                }))}
+                              >
+                                <span className="choice-label">{n === 1 ? 'Uma criança' : 'Duas crianças'}</span>
+                                <span className="choice-sub">{n === 1 ? 'Consulta individual' : 'Irmãos ou gémeos · +10€'}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </motion.div>
+                      )}
+
                       {form.tipoConsulta && (
                         <motion.div className="form-section" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
                           <p className="field-label" id="lbl-primeira">É uma primeira consulta ou consulta de seguimento?</p>
@@ -730,7 +772,7 @@ export default function BookingPage() {
                             >
                               <span className="choice-label">Primeira Consulta</span>
                               <span className="choice-sub">
-                                Presencial 55€&nbsp;·&nbsp;Online 50€&nbsp;·&nbsp;{fmtDuration(getDuration(form.sujeito, true))}
+                                Presencial {getPrice(true, 'presencial', kids)}€&nbsp;·&nbsp;Online {getPrice(true, 'online', kids)}€&nbsp;·&nbsp;{fmtDuration(getDuration(form.sujeito, true))}
                               </span>
                             </button>
                             <button
@@ -740,7 +782,7 @@ export default function BookingPage() {
                               onClick={() => setField('primeiraConsulta', 'seguimento')}
                             >
                               <span className="choice-label">Consulta de Seguimento</span>
-                              <span className="choice-sub">50€&nbsp;·&nbsp;{fmtDuration(getDuration(form.sujeito, false))}</span>
+                              <span className="choice-sub">{getPrice(false, 'presencial', kids)}€&nbsp;·&nbsp;{fmtDuration(getDuration(form.sujeito, false))}</span>
                             </button>
                           </div>
                         </motion.div>
@@ -805,7 +847,7 @@ export default function BookingPage() {
                             <div className="price-card-item">
                               <Euro size={18} />
                               <span>Preço estimado</span>
-                              <strong>{getPrice(isFirst, form.regime)}€</strong>
+                              <strong>{priceNow}€</strong>
                             </div>
                             <div className="price-card-divider" />
                             <div className="price-card-item">
@@ -815,9 +857,9 @@ export default function BookingPage() {
                             </div>
                           </div>
                           <div className="price-card-note">
-                            <span>Presencial: Primeira 55€ · Seguimento 50€</span>
+                            <span>Presencial: Primeira {getPrice(true, 'presencial', kids)}€ · Seguimento {getPrice(false, 'presencial', kids)}€</span>
                             <span>·</span>
-                            <span>Online: sempre 50€</span>
+                            <span>Online: sempre {getPrice(true, 'online', kids)}€</span>
                           </div>
                         </motion.div>
                       )}
@@ -899,7 +941,7 @@ export default function BookingPage() {
 
                       <div className="personal-grid">
                         <div className="p-field">
-                          <label htmlFor="bk-nome">Nome completo <span className="req">*</span></label>
+                          <label htmlFor="bk-nome">{isBaby ? 'O seu nome (mãe, pai ou responsável)' : 'Nome completo'} <span className="req">*</span></label>
                           <input
                             type="text"
                             id="bk-nome"
@@ -909,17 +951,46 @@ export default function BookingPage() {
                             maxLength={200}
                           />
                         </div>
-                        <div className="p-field">
-                          <label htmlFor="bk-idade">Idade ({form.sujeito === 'bebé' ? 'Meses' : 'Anos'}) <span className="req">*</span></label>
-                          <input
-                            type="text"
-                            id="bk-idade"
-                            value={form.idade}
-                            onChange={e => setField('idade', e.target.value)}
-                            placeholder={form.sujeito === 'bebé' ? 'Ex: 6 meses' : 'Ex: 34'}
-                            maxLength={50}
-                          />
-                        </div>
+                        {!isBaby && (
+                          <div className="p-field">
+                            <label htmlFor="bk-idade">Idade (Anos) <span className="req">*</span></label>
+                            <input
+                              type="text"
+                              id="bk-idade"
+                              value={form.idade}
+                              onChange={e => setField('idade', e.target.value)}
+                              placeholder="Ex: 34"
+                              maxLength={50}
+                            />
+                          </div>
+                        )}
+                        {isBaby && form.criancas.map((c, i) => (
+                          <div className="p-field-pair" key={i}>
+                            <div className="p-field">
+                              <label htmlFor={`bk-kid-nome-${i}`}>
+                                {kids === 2 ? `Nome da ${i + 1}.ª criança` : 'Nome do bebé / criança'} <span className="req">*</span>
+                              </label>
+                              <input
+                                type="text"
+                                id={`bk-kid-nome-${i}`}
+                                value={c.nome}
+                                onChange={e => setChild(i, 'nome', e.target.value)}
+                                placeholder="Nome e apelido"
+                                maxLength={200}
+                              />
+                            </div>
+                            <div className="p-field">
+                              <label htmlFor={`bk-kid-nasc-${i}`}>Data de nascimento <span className="req">*</span></label>
+                              <input
+                                type="date"
+                                id={`bk-kid-nasc-${i}`}
+                                value={c.dataNascimento}
+                                max={todayIso()}
+                                onChange={e => setChild(i, 'dataNascimento', e.target.value)}
+                              />
+                            </div>
+                          </div>
+                        ))}
                         <div className="p-field">
                           <label htmlFor="bk-email">Email <span className="req">*</span></label>
                           <input
@@ -957,7 +1028,7 @@ export default function BookingPage() {
 
                       {isOnline && (
                         <div className="payment-note">
-                          <strong>Pagamento online de {getPrice(isFirst, form.regime)}€</strong> por cartão, Apple Pay,
+                          <strong>Pagamento online de {priceNow}€</strong> por cartão, Apple Pay,
                           Google Pay, PayPal ou MB WAY, numa página segura da Stripe. Com cartão ou PayPal o valor
                           fica apenas cativo e só é cobrado quando a nutricionista confirmar a consulta; com MB WAY é
                           cobrado de imediato e reembolsado se a consulta não for confirmada. Cancelamentos com pelo
@@ -996,7 +1067,7 @@ export default function BookingPage() {
                           incluindo o tratamento dos dados de saúde que partilhar para efeitos da consulta. Tratando-se
                           de consulta destinada a menor, declaro ser titular das responsabilidades parentais ou estar
                           autorizado.
-                          {isOnline && ` Confirmo que esta marcação implica uma obrigação de pagamento de ${getPrice(isFirst, form.regime)}€.`}
+                          {isOnline && ` Confirmo que esta marcação implica uma obrigação de pagamento de ${priceNow}€.`}
                         </span>
                       </label>
                     </>

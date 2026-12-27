@@ -668,6 +668,8 @@
 }
 
 .p-field.full-width { grid-column: 1 / -1; }
+/* A child's name and birth date take one grid row each pair. */
+.p-field-pair { display: contents; }
 
 .p-field label {
   font-size: 0.78rem;

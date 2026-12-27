@@ -157,3 +157,31 @@ def test_blank_is_first_stays_unrecorded(client, app, monkeypatch):
     p = _payload(notify=False)
     assert "is_first" not in p
     assert client.post("/api/admin/bookings", json=p).get_json()["booking"]["is_first"] is None
+
+
+def test_manual_baby_booking_creates_parent_and_children(client, app, monkeypatch):
+    _silence(monkeypatch, {})
+    _auth(client)
+    kids = [{"nome": "Ana", "data_nascimento": "2026-01-10"}, {"nome": "Rui", "data_nascimento": "2026-01-10"}]
+    r = client.post("/api/admin/bookings", json=_payload(sujeito="bebé", idade="", criancas=kids, price=65))
+    assert r.status_code == 201, r.get_json()
+    body = r.get_json()["booking"]
+    assert [k["nome"] for k in body["children"]] == ["Ana", "Rui"]
+    assert body["idade"] == "6 meses / 6 meses"     # on 16 Jul 2026
+    assert body["client"]["nome"] == "Nova Cliente"
+
+    # A second booking for the same email reuses the profile and the child.
+    r = client.post("/api/admin/bookings", json=_payload(sujeito="bebé", idade="", criancas=kids[:1]))
+    assert r.status_code == 201
+    with app.app_context():
+        from models import Client
+        c = Client.query.filter_by(email="nova@teste.pt").one()
+        assert sorted(k.nome for k in c.children) == ["Ana", "Rui"]
+
+
+def test_manual_baby_booking_rejects_bad_children(client, monkeypatch):
+    _silence(monkeypatch, {})
+    _auth(client)
+    r = client.post("/api/admin/bookings", json=_payload(
+        sujeito="bebé", criancas=[{"nome": "Ana", "data_nascimento": "2099-01-01"}]))
+    assert r.status_code == 400 and r.get_json()["error"] == "invalid_data_nascimento"

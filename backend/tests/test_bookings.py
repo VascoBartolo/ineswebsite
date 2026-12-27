@@ -41,12 +41,16 @@ def test_create_booking_ok(client, app, monkeypatch):
 
 
 def test_create_booking_baby_age_in_months(client, monkeypatch):
-    """The whole point of the change: a baby's age can be free text like '6 meses'."""
+    """A baby's age is computed in months from its birth date, at the consultation date."""
     _noop_emails(monkeypatch)
+    slot = _future_monday()
+    birth = date(slot.year - 1, slot.month, slot.day) if not (slot.month == 2 and slot.day == 29) else date(slot.year - 1, 2, 28)
     r = client.post("/api/bookings", json=_payload(
-        sujeito="bebé", tipo_consulta="introdução alimentar", idade="6 meses"))
+        sujeito="bebé", tipo_consulta="introdução alimentar", idade=None,
+        criancas=[{"nome": "Bebé Teste", "data_nascimento": birth.isoformat()}]))
     assert r.status_code == 201, r.get_json()
-    assert r.get_json()["booking"]["idade"] == "6 meses"
+    assert r.get_json()["booking"]["idade"] == "12 meses"
+    assert r.get_json()["booking"]["criancas"] == ["Bebé Teste"]
 
 
 def test_create_booking_invalid_email(client, monkeypatch):

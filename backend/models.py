@@ -11,11 +11,86 @@ def utcnow():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+class Client(db.Model):
+    """The adult behind the bookings: always the contact, and the patient of adult
+    consultations. Babies are Child rows under it. The profile is the editable truth;
+    each booking keeps its own copy of what was typed when it was made."""
+    __tablename__ = "clients"
+
+    id = db.Column(db.Integer, primary_key=True)
+    # NULL = "Por completar": backfilled from baby bookings, which never named the parent.
+    nome = db.Column(db.String(200))
+    email = db.Column(db.String(200), unique=True, nullable=False)  # stored lowercased
+    contacto = db.Column(db.String(50))
+    notas = db.Column(db.Text)
+    created_at = db.Column(db.DateTime, default=utcnow)
+    updated_at = db.Column(db.DateTime, default=utcnow, onupdate=utcnow)
+
+    children = db.relationship("Child", backref="client", cascade="all, delete-orphan",
+                               order_by="Child.id")
+    bookings = db.relationship("Booking", backref="client")
+
+
+class Child(db.Model):
+    __tablename__ = "children"
+
+    id = db.Column(db.Integer, primary_key=True)
+    client_id = db.Column(db.Integer, db.ForeignKey("clients.id", ondelete="CASCADE"),
+                          nullable=False, index=True)
+    nome = db.Column(db.String(200), nullable=False)
+    data_nascimento = db.Column(db.Date)  # NULL on children backfilled from old bookings
+    notas = db.Column(db.Text)
+    created_at = db.Column(db.DateTime, default=utcnow)
+
+
+booking_children = db.Table(
+    "booking_children",
+    db.Column("booking_id", db.Integer, db.ForeignKey("bookings.id", ondelete="CASCADE"), primary_key=True),
+    db.Column("child_id", db.Integer, db.ForeignKey("children.id", ondelete="CASCADE"), primary_key=True),
+)
+
+MAX_CHILDREN_PER_BOOKING = 2  # siblings or twins: same duration, +10€
+
+
+def age_months(birth, on):
+    months = (on.year - birth.year) * 12 + on.month - birth.month
+    return months - (1 if on.day < birth.day else 0)
+
+
+def find_or_create_client(email, nome=None, contacto=None):
+    """The client owning `email`, created if new. Never overwrites an existing
+    profile: the public form is unauthenticated, so anyone can type any email."""
+    email = email.strip().lower()
+    client = Client.query.filter_by(email=email).first()
+    if not client:
+        client = Client(email=email, nome=nome or None, contacto=contacto or None)
+        db.session.add(client)
+        db.session.flush()
+    return client
+
+
+def find_or_create_child(client, nome, data_nascimento=None):
+    """Matched by name within the client; an existing child is never modified."""
+    wanted = nome.strip().casefold()
+    for child in client.children:
+        if child.nome.strip().casefold() == wanted:
+            return child
+    child = Child(nome=nome.strip(), data_nascimento=data_nascimento)
+    client.children.append(child)
+    db.session.flush()
+    return child
+
+
 class Booking(db.Model):
     __tablename__ = "bookings"
 
     id = db.Column(db.Integer, primary_key=True)
     reference = db.Column(db.String(30), unique=True, nullable=False)
+    # NOT NULL in the model; in production the column becomes NOT NULL once
+    # backfill_clients.py has run (see migrations/005_clients.sql).
+    client_id = db.Column(db.Integer, db.ForeignKey("clients.id"), nullable=False, index=True)
+    children = db.relationship("Child", secondary=booking_children, backref="bookings",
+                               order_by="Child.id")
     sujeito = db.Column(db.String(20), nullable=False)
     tipo_consulta = db.Column(db.String(100), nullable=False)
     regime = db.Column(db.String(20), nullable=False)
@@ -102,7 +177,29 @@ class Booking(db.Model):
             "payment_status": self.payment_status,
             "amount_paid": float(self.amount_paid) if self.amount_paid is not None else None,
             "amount_refunded": float(self.amount_refunded or 0),
+            "criancas": [c.nome for c in self.children],
         }
+
+    @property
+    def patient_label(self):
+        """Who is seen: the children of a baby consultation, else the adult."""
+        return " e ".join(c.nome for c in self.children) or self.nome
+
+    @property
+    def recipient(self):
+        """Client emails follow the profile, so a corrected address reaches them."""
+        return self.client.email if self.client else self.email
+
+
+class PushSubscription(db.Model):
+    """A browser where the admin turned on notifications (her phone, her laptop)."""
+    __tablename__ = "push_subscriptions"
+
+    id = db.Column(db.Integer, primary_key=True)
+    endpoint = db.Column(db.Text, nullable=False, unique=True)
+    p256dh = db.Column(db.String(200), nullable=False)
+    auth = db.Column(db.String(100), nullable=False)
+    created_at = db.Column(db.DateTime, default=utcnow)
 
 
 class LoginAttempt(db.Model):

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from 'react';
 import { useDialogFocus } from './useDialogFocus';
+import ModalFrame from './ModalFrame';
 
 // Styled replacement for window.confirm(), matching the panel's modal layout.
 // `danger` turns the confirm button red for irreversible actions; `children`
@@ -25,20 +26,18 @@ export default function ConfirmModal({
   return (
     // A click on the dimmed backdrop itself (not inside the dialog) cancels; Escape
     // is the keyboard equivalent, so the backdrop is presentational.
-    <div className="modal-backdrop" role="presentation"
-         onClick={(e) => { if (e.target === e.currentTarget && !busy) onCancel(); }}>
-      <div className="modal modal-sm" role="alertdialog" aria-modal="true" ref={dialogRef}
-           aria-labelledby={titleId} aria-describedby={bodyId}>
+    <ModalFrame onDismiss={() => { if (!busy) onCancel(); }}
+                className="modal modal-sm" role="alertdialog" aria-modal="true" ref={dialogRef}
+                aria-labelledby={titleId} aria-describedby={bodyId}>
         <h3 id={titleId}>{title}</h3>
         <p className="modal-note" id={bodyId}>{body}</p>
         {children}
         <div className="modal-actions">
-          <button className="btn-ghost" onClick={onCancel} disabled={busy}>{cancelLabel}</button>
-          <button className={danger ? 'btn-red' : 'btn-ghost'} onClick={onConfirm} disabled={busy}>
+          <button className="btn-ghost btn-tone t-neutral" onClick={onCancel} disabled={busy}>{cancelLabel}</button>
+          <button className={danger ? 'btn-red btn-danger' : 'btn-red'} onClick={onConfirm} disabled={busy}>
             {busy ? 'A processar…' : confirmLabel}
           </button>
         </div>
-      </div>
-    </div>
+    </ModalFrame>
   );
 }

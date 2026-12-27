@@ -115,6 +115,23 @@ def parse_time(value, field="slot_time"):
         raise BadInput(f"invalid_{field}", field)
 
 
+def parse_children(value, max_children):
+    """[(nome, data_nascimento)] from the form's `criancas` list: 1..max_children
+    entries, each a name and a birth date that is not in the future."""
+    if not isinstance(value, list) or not 1 <= len(value) <= max_children:
+        raise BadInput("invalid_criancas", "criancas")
+    out = []
+    for item in value:
+        nome = s(item, "nome") if isinstance(item, dict) else ""
+        if not nome or len(nome) > 200:
+            raise BadInput("invalid_crianca_nome", "criancas")
+        birth = parse_date(item.get("data_nascimento"), "data_nascimento")
+        if birth > date.today() or birth.year < date.today().year - 25:
+            raise BadInput("invalid_data_nascimento", "data_nascimento")
+        out.append((nome, birth))
+    return out
+
+
 def date_arg(name):
     raw = request.args.get(name, "").strip()
     return parse_date(raw, name) if raw else None

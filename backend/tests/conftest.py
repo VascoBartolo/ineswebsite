@@ -55,6 +55,9 @@ def make_booking(**overrides):
         duration_minutes=60, price=50, status="confirmado",
     )
     data.update(overrides)
+    if "client" not in data and "client_id" not in data:
+        from models import find_or_create_client
+        data["client"] = find_or_create_client(data["email"], data["nome"], data["contacto"])
     b = Booking(**data)
     db.session.add(b)
     db.session.commit()

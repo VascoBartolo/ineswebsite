@@ -179,7 +179,8 @@ export function TermsBody({ linkTarget }) {
         <p>
           Os preços aplicáveis são os apresentados no momento da marcação, em euros e com todos
           os impostos incluídos, e variam consoante o regime (presencial ou online) e o facto de
-          se tratar de primeira consulta ou de consulta de seguimento. O preço indicado no
+          se tratar de primeira consulta ou de consulta de seguimento, e ainda do número de
+          crianças na consulta (até duas, irmãos ou gémeos). O preço indicado no
           resumo da marcação é o preço devido.
         </p>
         <p>
