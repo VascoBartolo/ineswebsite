@@ -55,4 +55,7 @@ export const adminApi = {
   createChild: (id, data) => req(`/clients/${id}/children`, { method: 'POST', body: JSON.stringify(data) }),
   editChild: (id, childId, data) => req(`/clients/${id}/children/${childId}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteChild: (id, childId) => req(`/clients/${id}/children/${childId}`, { method: 'DELETE' }),
+  pushKey: () => req('/push/key'),
+  pushSubscribe: (sub) => req('/push/subscribe', { method: 'POST', body: JSON.stringify(sub) }),
+  pushUnsubscribe: (endpoint) => req('/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint }) }),
 };

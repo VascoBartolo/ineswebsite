@@ -191,6 +191,17 @@ class Booking(db.Model):
         return self.client.email if self.client else self.email
 
 
+class PushSubscription(db.Model):
+    """A browser where the admin turned on notifications (her phone, her laptop)."""
+    __tablename__ = "push_subscriptions"
+
+    id = db.Column(db.Integer, primary_key=True)
+    endpoint = db.Column(db.Text, nullable=False, unique=True)
+    p256dh = db.Column(db.String(200), nullable=False)
+    auth = db.Column(db.String(100), nullable=False)
+    created_at = db.Column(db.DateTime, default=utcnow)
+
+
 class LoginAttempt(db.Model):
     """A failed admin login. Shared by every worker and replica, unlike the
     in-memory rate limiter. A new table, so db.create_all() creates it on boot."""

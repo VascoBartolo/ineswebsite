@@ -7,7 +7,7 @@ from werkzeug.exceptions import NotFound
 
 import auth
 from models import (
-    db, Booking, Child, Client, LoginAttempt, MAX_CHILDREN_PER_BOOKING, age_months,
+    db, Booking, Child, Client, LoginAttempt, MAX_CHILDREN_PER_BOOKING, PushSubscription, age_months,
     find_or_create_child, find_or_create_client, generate_unique_reference, utcnow,
 )
 import stats as stats_mod
@@ -15,6 +15,7 @@ import calendar_service
 import email_service
 import payment_routes
 import payments
+import push_service
 from validation import (
     BOOKING_LIMITS, EMAIL_RE, REGIMES, STATUSES,
     BadInput, choice, date_arg, int_arg, json_body, parse_children, parse_date, parse_time, too_long,
@@ -919,3 +920,39 @@ def delete_child(client_id, child_id):
     db.session.commit()
     return jsonify({"ok": True})
 
+
+# ---------- Push notifications ----------
+
+@admin_bp.route("/push/key")
+@auth.require_admin
+def push_key():
+    if not push_service.enabled():
+        return jsonify({"error": "push_unavailable"}), 404
+    return jsonify({"key": push_service.VAPID_PUBLIC_KEY})
+
+
+@admin_bp.route("/push/subscribe", methods=["POST"])
+@auth.require_admin
+def push_subscribe():
+    data = json_body()
+    endpoint, keys = data.get("endpoint"), data.get("keys")
+    # Only a push service URL over https; the browser supplies it, but this is a trust boundary.
+    if (not isinstance(endpoint, str) or not endpoint.startswith("https://") or len(endpoint) > 2000
+            or not isinstance(keys, dict) or not all(isinstance(keys.get(k), str) for k in ("p256dh", "auth"))
+            or len(keys["p256dh"]) > 200 or len(keys["auth"]) > 100):
+        return jsonify({"error": "invalid_subscription"}), 400
+    sub = PushSubscription.query.filter_by(endpoint=endpoint).first() or PushSubscription(endpoint=endpoint)
+    sub.p256dh, sub.auth = keys["p256dh"], keys["auth"]
+    db.session.add(sub)
+    db.session.commit()
+    return jsonify({"ok": True}), 201
+
+
+@admin_bp.route("/push/unsubscribe", methods=["POST"])
+@auth.require_admin
+def push_unsubscribe():
+    endpoint = json_body().get("endpoint")
+    if isinstance(endpoint, str):
+        PushSubscription.query.filter_by(endpoint=endpoint).delete()
+        db.session.commit()
+    return jsonify({"ok": True})

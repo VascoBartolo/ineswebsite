@@ -13,6 +13,7 @@ from markupsafe import escape
 import auth
 import calendar_service
 import legal
+import push_service
 from calendar_service import TIMEZONE
 
 logger = logging.getLogger("ibnutricao.email")
@@ -410,6 +411,7 @@ def send_nutritionist_link_unpaid(booking, url):
     """
     _send(NUTRITIONIST_EMAIL, f"Pagamento em Falta — {booking.reference} — {booking.nome}", html,
           reply_to=booking.email)
+    push_service.notify_admin("Pagamento em falta", booking)
 
 
 def send_nutritionist_link_lapsed(booking):
@@ -423,6 +425,7 @@ def send_nutritionist_link_lapsed(booking):
     """
     _send(NUTRITIONIST_EMAIL, f"Marcação Libertada — {booking.reference} — {booking.nome}", html,
           reply_to=booking.email)
+    push_service.notify_admin("Marcação libertada (não paga)", booking)
 
 
 def send_booking_review_client(booking):
@@ -544,6 +547,7 @@ def send_nutritionist_new_booking(booking):
     </div>
     """
     _send(NUTRITIONIST_EMAIL, f"Nova Marcação — {booking.reference} — {booking.nome}", html, reply_to=booking.email)
+    push_service.notify_admin("Nova marcação", booking)
 
 
 def _refund_text(booking, refunded):
@@ -614,6 +618,7 @@ def send_nutritionist_cancellation(booking):
     </div>
     """
     _send(NUTRITIONIST_EMAIL, f"Cancelamento — {booking.reference} — {booking.nome}", html, reply_to=booking.email)
+    push_service.notify_admin("Consulta cancelada pelo cliente", booking)
 
 
 def send_contact_message(name, email, phone, subject, message):
@@ -655,3 +660,4 @@ def send_nutritionist_edit_request(booking, edit_message):
     </div>
     """
     _send(NUTRITIONIST_EMAIL, f"Pedido de Alteração — {booking.reference} — {booking.nome}", html, reply_to=booking.email)
+    push_service.notify_admin("Pedido de alteração", booking)

@@ -5,6 +5,8 @@ import { adminApi } from './adminApi';
 import BookingsTab from './BookingsTab';
 import ClientsTab from './ClientsTab';
 import StatsTab from './StatsTab';
+import AppControls from './AppControls';
+import Toast from './Toast';
 
 const TABS = [
   { id: 'clients', label: 'Clientes', Icon: Users },
@@ -14,6 +16,7 @@ const TABS = [
 
 export default function AdminDashboard({ onLogout }) {
   const [tab, setTab] = useState('bookings');
+  const [toast, setToast] = useState(null);
   // A tapped notification opens /admin?ref=…: that booking, found through the search.
   const [ref] = useState(() => {
     const r = new URLSearchParams(window.location.search).get('ref');
@@ -39,6 +42,7 @@ export default function AdminDashboard({ onLogout }) {
           </div>
         </div>
         <div className="admin-top-actions">
+          <AppControls onToast={setToast} />
           <button className="admin-logout" onClick={logout}>Terminar sessão</button>
         </div>
       </header>
@@ -84,6 +88,7 @@ export default function AdminDashboard({ onLogout }) {
             : <StatsTab />}
         </motion.div>
       </AnimatePresence>
+      <Toast toast={toast} onDone={() => setToast(null)} />
     </div>
   );
 }

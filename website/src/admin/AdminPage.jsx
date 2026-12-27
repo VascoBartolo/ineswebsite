@@ -15,13 +15,28 @@ export default function AdminPage() {
 
   useEffect(() => { check(); }, []);
   useEffect(() => {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/admin-sw.js', { scope: '/admin' }).catch(() => {});
+  }, []);
+  useEffect(() => {
     setUnauthorizedHandler(() => setState('out'));
     return () => setUnauthorizedHandler(null);
   }, []);
 
   // React 19 hoists this into <head>; the most restrictive robots rule wins, so
   // it overrides the site-wide "index, follow" for this page only.
-  const noindex = <meta name="robots" content="noindex, nofollow" />;
+  // The manifest and app tags live only on /admin, so the public site never installs as the admin app.
+  const noindex = (
+    <>
+      <meta name="robots" content="noindex, nofollow" />
+      <link rel="manifest" href="/admin.webmanifest" />
+      <link rel="apple-touch-icon" href="/admin-icons/apple-touch-icon.png" />
+      {/* Later than index.html's, so it wins: lets the safe-area insets reach the notch and home bar. */}
+      <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+      <meta name="apple-mobile-web-app-capable" content="yes" />
+      <meta name="apple-mobile-web-app-title" content="IB Painel" />
+      <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    </>
+  );
   if (state === 'loading') return <>{noindex}<div className="admin-loading">A carregar…</div></>;
   if (state === 'out') return <>{noindex}<AdminLogin onSuccess={() => setState('in')} /></>;
   return <>{noindex}<AdminDashboard onLogout={() => setState('out')} /></>;
