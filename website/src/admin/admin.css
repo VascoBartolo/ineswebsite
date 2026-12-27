@@ -217,7 +217,7 @@
 
 /* ---------- Edit modal ---------- */
 .modal-backdrop {
-  position: fixed; inset: 0; background: rgba(44, 26, 26, .45); backdrop-filter: blur(2px);
+  position: fixed; inset: 0; background: rgba(44, 26, 26, .5);
   display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 1000;
 }
 .modal {
@@ -328,11 +328,13 @@
 .tab-icon { flex-shrink: 0; }
 
 .sheet-backdrop {
-  position: fixed; inset: 0; z-index: 900; background: rgba(44, 26, 26, .42); backdrop-filter: blur(2px);
+  position: fixed; inset: 0; z-index: 900; background: rgba(44, 26, 26, .48);
   display: flex; align-items: center; justify-content: center; padding: 20px;
   font-family: 'Jost', system-ui, sans-serif; color: var(--dark);
 }
 .sheet-backdrop *, .modal-backdrop * { box-sizing: border-box; }
+/* Carries the slide; the sheet inside is free to be dragged. */
+.sheet-slide { width: 100%; max-width: 560px; display: flex; flex-direction: column; }
 .sheet {
   background: #fff; width: 100%; max-width: 560px; max-height: 90vh; border-radius: 16px;
   display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(44, 26, 26, .3);
@@ -468,7 +470,7 @@
   .admin { padding: 0 14px calc(96px + env(safe-area-inset-bottom)); }
   .admin-top {
     position: sticky; top: 0; z-index: 50; margin: 0 -14px 12px; padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
-    background: rgba(253, 247, 247, .88); backdrop-filter: saturate(1.4) blur(12px); border-bottom: 1px solid rgba(240, 222, 222, .7);
+    background: rgba(253, 247, 247, .97); border-bottom: 1px solid rgba(240, 222, 222, .7);
   }
   .admin-brand img { width: 32px; }
   .admin-brand small { display: none; }
@@ -499,6 +501,7 @@
   .fld textarea { min-height: 0; }
 
   .sheet-backdrop { padding: 0; align-items: flex-end; }
+  .sheet-slide { max-width: none; }
   .sheet { max-width: none; max-height: 92vh; border-radius: 22px 22px 0 0; }
   .sheet-grab { display: flex; justify-content: center; padding: 10px 0 2px; touch-action: none; cursor: grab; }
   .sheet-grab span { width: 40px; height: 5px; border-radius: 3px; background: #E6D3D3; }

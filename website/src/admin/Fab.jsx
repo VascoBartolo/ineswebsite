@@ -12,11 +12,11 @@ export default function Fab({ label, onClick }) {
   const btn = (
     <motion.button
       type="button" className="btn-add" onClick={onClick} aria-label={label}
-      initial={pop ? { scale: 0.5, opacity: 0 } : false}
-      animate={{ scale: 1, opacity: 1, transition: { type: 'spring', stiffness: 520, damping: 30, delay: pop ? 0.08 : 0 } }}
-      exit={pop ? { scale: 0.5, opacity: 0, transition: { duration: 0.14 } } : undefined}
+      initial={pop ? { transform: 'scale(0.5)', opacity: 0 } : false}
+      animate={{ transform: 'scale(1)', opacity: 1, transition: { type: 'spring', stiffness: 520, damping: 30, delay: pop ? 0.08 : 0 } }}
+      exit={pop ? { transform: 'scale(0.5)', opacity: 0, transition: { duration: 0.14 } } : undefined}
       transition={{ type: 'spring', stiffness: 600, damping: 32 }}
-      whileTap={reduce ? undefined : { scale: 0.92 }}
+      whileTap={reduce ? undefined : { transform: 'scale(0.92)' }}
     >
       <Plus size={18} aria-hidden="true" /><span>{label}</span>
     </motion.button>

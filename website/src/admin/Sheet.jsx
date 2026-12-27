@@ -24,9 +24,9 @@ export default function Sheet({ title, onClose, children, footer }) {
   return createPortal(
     <motion.div className="sheet-backdrop" role="presentation" {...fade}
                 onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <motion.div className="sheet-slide" {...panel}>
       <motion.div
         ref={ref} className="sheet" role="dialog" aria-modal="true" aria-label={title}
-        {...panel}
         drag={reduce ? false : 'y'} dragControls={drag} dragListener={false}
         dragConstraints={{ top: 0, bottom: 0 }} dragElastic={{ top: 0, bottom: 0.7 }}
         onDragEnd={(e, info) => { if (info.offset.y > 110 || info.velocity.y > 600) onClose(); }}
@@ -39,6 +39,7 @@ export default function Sheet({ title, onClose, children, footer }) {
         </div>
         <div className="sheet-body">{children}</div>
         {footer && <div className="sheet-foot">{footer}</div>}
+      </motion.div>
       </motion.div>
     </motion.div>,
     document.body,

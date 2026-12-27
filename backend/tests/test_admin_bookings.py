@@ -55,7 +55,7 @@ def test_pagination_defaults(client, app):
     r = client.get("/api/admin/bookings")
     body = r.get_json()
     assert body["pagination"]["page"] == 1
-    assert body["pagination"]["per_page"] == 30
+    assert body["pagination"]["per_page"] == 25
     assert body["pagination"]["total"] == 1
     assert body["pagination"]["pages"] == 1
 

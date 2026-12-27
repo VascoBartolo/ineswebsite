@@ -47,7 +47,7 @@ export const adminApi = {
   meetLink: (ref) => req(`/bookings/${ref}/meet-link`),
   // A plain link (not fetch), so the phone hands the .ics to its calendar app.
   calendarUrl: (ref) => `/api/admin/bookings/${encodeURIComponent(ref)}/calendar.ics`,
-  clients: (q) => req('/clients?' + new URLSearchParams(q ? { q } : {}).toString()),
+  clients: (q, page = 1) => req('/clients?' + new URLSearchParams({ ...(q && { q }), page }).toString()),
   client: (id) => req(`/clients/${id}`),
   createClient: (data) => req('/clients', { method: 'POST', body: JSON.stringify(data) }),
   editClient: (id, data) => req(`/clients/${id}`, { method: 'PUT', body: JSON.stringify(data) }),

@@ -10,19 +10,22 @@ export const fade = {
 };
 
 // Sheets and dialogs rise from the bottom edge on a phone and pop in on wider screens.
+// Only `transform` and `opacity`, as plain values: Motion hands those to the browser's
+// compositor, so a busy JS thread (React mounting the sheet's content) can't make them stutter.
+// Separate x/y/scale values would be animated frame by frame in JS instead.
 export function usePanelMotion() {
   const phone = useIsPhone();
   const reduce = useReducedMotion();
   if (reduce) return fade;
   return phone
     ? {
-      initial: { y: '100%' },
-      animate: { y: 0, transition: { type: 'spring', stiffness: 380, damping: 40, mass: 0.9 } },
-      exit: { y: '100%', transition: { duration: 0.26, ease: EASE_OUT } },
+      initial: { transform: 'translateY(100%)' },
+      animate: { transform: 'translateY(0%)', transition: { duration: 0.36, ease: EASE_OUT } },
+      exit: { transform: 'translateY(100%)', transition: { duration: 0.22, ease: [0.4, 0, 1, 1] } },
     }
     : {
-      initial: { opacity: 0, y: 18, scale: 0.97 },
-      animate: { opacity: 1, y: 0, scale: 1, transition: { type: 'spring', stiffness: 420, damping: 34 } },
-      exit: { opacity: 0, y: 10, scale: 0.98, transition: { duration: 0.16, ease: 'easeIn' } },
+      initial: { opacity: 0, transform: 'translateY(18px) scale(0.97)' },
+      animate: { opacity: 1, transform: 'translateY(0px) scale(1)', transition: { duration: 0.26, ease: EASE_OUT } },
+      exit: { opacity: 0, transform: 'translateY(10px) scale(0.98)', transition: { duration: 0.16, ease: 'easeIn' } },
     };
 }
