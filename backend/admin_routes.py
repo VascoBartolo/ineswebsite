@@ -2,13 +2,13 @@ import time
 from datetime import timedelta
 
 import stripe
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, Response, request, jsonify
 from werkzeug.exceptions import NotFound
 
 import auth
 from models import (
     db, Booking, Child, Client, LoginAttempt, MAX_CHILDREN_PER_BOOKING, age_months,
-    find_or_create_client, generate_unique_reference, utcnow,
+    find_or_create_child, find_or_create_client, generate_unique_reference, utcnow,
 )
 import stats as stats_mod
 import calendar_service
@@ -17,7 +17,7 @@ import payment_routes
 import payments
 from validation import (
     BOOKING_LIMITS, EMAIL_RE, REGIMES, STATUSES,
-    BadInput, choice, date_arg, int_arg, json_body, parse_date, parse_time, too_long,
+    BadInput, choice, date_arg, int_arg, json_body, parse_children, parse_date, parse_time, too_long,
 )
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/api/admin")
@@ -403,10 +403,19 @@ def create_booking_admin():
     """
     data = json_body()
 
+    # A baby booking for a new client can bring its children (name + birth date),
+    # as the public form does; their profiles are created and the age computed.
+    new_kids = []
+    if data.get("client_id") is None and data.get("criancas") and str(data.get("sujeito", "")).strip().lower() == "bebé":
+        new_kids = parse_children(data["criancas"], MAX_CHILDREN_PER_BOOKING)
+
     # Emptiness, not falsiness — a price of 0 is a legitimate value.
-    missing = [f for f in CREATE_REQUIRED if data.get(f) in (None, "")]
+    missing = [f for f in CREATE_REQUIRED if data.get(f) in (None, "") and not (f == "idade" and new_kids)]
     if missing:
         return jsonify({"error": "missing_fields", "fields": missing}), 400
+    if new_kids:
+        on = parse_date(data["slot_date"], "slot_date")
+        data = {**data, "idade": " / ".join(f"{age_months(birth, on)} meses" for _, birth in new_kids)}
 
     # A payment link: the booking waits for the client's payment, which confirms it.
     payment_link = bool(data.get("payment_link"))
@@ -444,6 +453,8 @@ def create_booking_admin():
     db.session.add(booking)
     with db.session.no_autoflush:  # client_id is set only inside, so no flush before it
         _link_client(booking, data)
+    if new_kids:
+        booking.children = [find_or_create_child(booking.client, nome, birth) for nome, birth in new_kids]
     if payment_link:
         # No Checkout yet: the client's link opens one when clicked (payments.pay_url).
         payments.start_link(booking)
@@ -640,6 +651,28 @@ def meet_link(reference):
         return jsonify({"error": "not_found"}), 404
     # Read from the calendar event, so a Meet Inês changed in Google is what she sees.
     return jsonify({"url": calendar_service.get_meet_link(booking.google_event_id)})
+
+
+@admin_bp.route("/bookings/<reference>/calendar.ics")
+@auth.require_admin
+def booking_calendar(reference):
+    """The booking as an .ics file, so Inês can add it to her phone's own calendar."""
+    booking = Booking.query.filter_by(reference=reference.upper()).first()
+    if not booking:
+        return jsonify({"error": "not_found"}), 404
+    online = (booking.regime or "").lower() == "online"
+    link = calendar_service.get_meet_link(booking.google_event_id) if online else None
+    details = "\n".join(filter(None, [
+        f"Google Meet: {link}" if link else None,
+        f"Cliente: {booking.client.nome or booking.nome}" if booking.client else f"Cliente: {booking.nome}",
+        f"Contacto: {booking.contacto}",
+        f"Referência: {booking.reference}",
+    ]))  # No `contexto`: it can hold health data and this file leaves the app.
+    ics = email_service.booking_ics(
+        booking, f"[IB] {booking.patient_label} — {booking.tipo_consulta}", details,
+        link or ("Online" if online else booking.local_consulta or "Presencial"), link)
+    return Response(ics, mimetype="text/calendar", headers={
+        "Content-Disposition": f'attachment; filename="{booking.reference}.ics"'})
 
 
 def _unpaid_link(reference):
@@ -885,3 +918,4 @@ def delete_child(client_id, child_id):
     db.session.delete(child)
     db.session.commit()
     return jsonify({"ok": True})
+

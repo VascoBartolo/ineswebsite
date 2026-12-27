@@ -1,42 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence } from 'framer-motion';
+import { Ban, CalendarPlus, ChevronRight, Link2, Mail, MessageCircle, Phone, SlidersHorizontal, Trash2, Undo2, Video } from 'lucide-react';
 import { adminApi } from './adminApi';
 import EditBookingModal from './EditBookingModal';
 import ConfirmModal from './ConfirmModal';
 import Toast from './Toast';
 import { whatsappUrl, payMessage } from '../utils/whatsapp';
-
-const REGIME_LABEL = { presencial: 'Presencial', online: 'Online' };
-const STATUS_LABEL = { pendente: 'Pendente', confirmado: 'Confirmado', revisao: 'Necessita Alteração', cancelado: 'Cancelado', aguarda_pagamento: 'A aguardar pagamento' };
-const STATUS_CLS = { pendente: 'pend', confirmado: 'ok', revisao: 'rev', cancelado: 'canc', aguarda_pagamento: 'pend' };
-const PAY_LABEL = { pending: 'A aguardar pagamento', authorized: 'Cativo', paid: 'Pago', refunded: 'Reembolsado', released: 'Cativação anulada', expired: 'Checkout expirado' };
-
-function fmtDate(iso) {
-  const d = new Date(iso + 'T00:00:00');
-  return d.toLocaleDateString('pt-PT', { day: 'numeric', month: 'short', year: 'numeric' });
-}
-// capture_before is naive UTC from the API; shown in practice time.
-function fmtDeadline(iso) {
-  return new Date(iso + 'Z').toLocaleString('pt-PT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Atlantic/Azores' });
-}
-function payLine(b) {
-  let s = `${PAY_LABEL[b.payment_status] || b.payment_status}${b.payment_method_type ? ` (${b.payment_method_type})` : ''}`;
-  if (b.payment_status === 'paid' && b.amount_refunded > 0) s += ` · reembolsado ${b.amount_refunded}€`;
-  if (['pendente', 'revisao'].includes(b.status) && b.capture_before) s += ` · confirmar até ${fmtDeadline(b.capture_before)}`;
-  if (b.status === 'aguarda_pagamento' && b.pay_deadline) s += ` · pagar até ${fmtDeadline(b.pay_deadline)}`;
-  if (b.status === 'aguarda_pagamento' && b.pay_clicked_at) s += ` · clicou em pagar ${fmtDeadline(b.pay_clicked_at)}`;
-  return s;
-}
-function payBadge(b) {
-  if (b.regime !== 'online') return <span className="pill pres">Pagamento presencial</span>;
-  return b.paid_in_full ? <span className="pill ok">Pago</span> : <span className="pill pend">Por pagar</span>;
-}
-function fmtDur(min) { const h = Math.floor(min / 60), m = min % 60; return h && m ? `${h}h${m}` : h ? `${h}h` : `${m}m`; }
+import { REGIME_LABEL, STATUS_LABEL, STATUS_CLS, fmtDate, payLine, payBadge, fmtDur, groupByWhen, patientName } from './bookingFormat';
+import Sheet from './Sheet';
+import { useIsPhone } from './useIsPhone';
+import Fab from './Fab';
 
 const EMPTY_RESULT = { bookings: [], summary: {}, pagination: { total: 0, pages: 1, per_page: 30 } };
 
-export default function BookingsTab() {
-  const [filters, setFilters] = useState({ q: '', status: 'all', regime: 'all', payment: 'all', local_consulta: '', date_from: '', date_to: '' });
-  const [searchQ, setSearchQ] = useState('');
+export default function BookingsTab({ onOpenClient, initialQuery = '' }) {
+  const phone = useIsPhone();
+  const [selected, setSelected] = useState(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filters, setFilters] = useState({ q: initialQuery, status: 'all', regime: 'all', payment: 'all', local_consulta: '', date_from: '', date_to: '' });
+  const [searchQ, setSearchQ] = useState(initialQuery);
   const [page, setPage] = useState(1);
   const [locations, setLocations] = useState([]);
   const [editing, setEditing] = useState(null);
@@ -61,11 +43,13 @@ export default function BookingsTab() {
 
   // Keyed on content, so a keystroke that only changes the not-yet-debounced
   // search text does not refetch an identical query.
-  const queryKey = JSON.stringify({ ...filters, q: searchQ, page, order });
+  const queryKey = JSON.stringify({ ...filters, q: searchQ, page, order, phone });
   const params = useMemo(() => {
-    const { page: pg, order: ord, ...f } = JSON.parse(queryKey);
+    const { page: pg, order: ord, phone: ph, ...f } = JSON.parse(queryKey);
     const active = Object.fromEntries(Object.entries(f).filter(([, v]) => v && v !== 'all'));
-    return { ...active, page: pg, per_page: 30, order: ord };
+    // shortcut: the phone groups one page of 100 by date, enough for a small
+    // practice; past that the older ones are on the next page.
+    return { ...active, page: pg, per_page: ph ? 100 : 30, order: ord };
   }, [queryKey]);
   const requestKey = `${queryKey}#${reloadTick}`;
 
@@ -88,6 +72,14 @@ export default function BookingsTab() {
   const data = loaded.result;
   const pagination = data.pagination || EMPTY_RESULT.pagination;
   const load = () => setReloadTick((t) => t + 1);
+  const activeFilters = ['status', 'regime', 'payment', 'local_consulta', 'date_from', 'date_to']
+    .filter((k) => filters[k] && filters[k] !== 'all').length;
+  const clearFilters = () => {
+    setFilters((f) => ({ ...f, status: 'all', regime: 'all', payment: 'all', local_consulta: '', date_from: '', date_to: '' }));
+    setPage(1);
+  };
+  // Actions from the details sheet close it first, so the confirm dialog is on top.
+  const fromSheet = (fn) => (b) => { setSelected(null); fn(b); };
 
   // Sorting is applied server-side, so flipping it has to restart at page 1 —
   // page 3 of the old order is a different slice of the new one.
@@ -96,10 +88,11 @@ export default function BookingsTab() {
     setPage(1);
   };
 
-  const set = (k) => (e) => {
-    setFilters((f) => ({ ...f, [k]: e.target.value }));
+  const setVal = (k, v) => {
+    setFilters((f) => ({ ...f, [k]: v }));
     setPage(1);
   };
+  const set = (k) => (e) => setVal(k, e.target.value);
 
   // Cancel and delete differ only in the call and the wording; both confirm in a
   // dialog, report through a toast, and reload on success.
@@ -174,35 +167,94 @@ export default function BookingsTab() {
     setPendingDelete,
   );
 
-  return (
-    <div className="tab">
-      <div className="filters">
-        <div className="fld grow"><label htmlFor="bk-q">Pesquisar</label>
-          <input id="bk-q" placeholder="Nome, email ou referência…" value={filters.q} onChange={set('q')} /></div>
-        <div className="fld"><label htmlFor="bk-status">Estado</label>
-          <select id="bk-status" value={filters.status} onChange={set('status')}>
-            <option value="all">Todos</option><option value="pendente">Pendente</option><option value="confirmado">Confirmado</option><option value="revisao">Necessita Alteração</option><option value="cancelado">Cancelado</option>
-          </select></div>
-        <div className="fld"><label htmlFor="bk-regime">Regime</label>
-          <select id="bk-regime" value={filters.regime} onChange={set('regime')}>
-            <option value="all">Todos</option><option value="presencial">Presencial</option><option value="online">Online</option>
-          </select></div>
-        <div className="fld"><label htmlFor="bk-payment">Pagamento</label>
-          <select id="bk-payment" value={filters.payment} onChange={set('payment')}>
-            <option value="all">Todos</option><option value="pago">Pago</option><option value="por_pagar">Por pagar</option>
-          </select></div>
-        <div className="fld"><label htmlFor="bk-local">Local</label>
-          <select id="bk-local" value={filters.local_consulta} onChange={set('local_consulta')}>
-            <option value="">Todos</option>{locations.map((l) => <option key={l} value={l}>{l}</option>)}
-          </select></div>
+  // The same choices fill the desktop filter row (selects) and the phone's
+  // filters sheet (tap chips: a native select inside a sheet is clumsy on a phone).
+  const choices = [
+    ['status', 'Estado', STATUS_OPTS],
+    ['regime', 'Regime', REGIME_OPTS],
+    ['payment', 'Pagamento', PAY_OPTS],
+    ['local_consulta', 'Local', [['', 'Todos'], ...locations.map((l) => [l, l])]],
+  ];
+  const dates = (
+    <>
         <div className="fld"><label htmlFor="bk-from">De</label><input id="bk-from" type="date" value={filters.date_from} onChange={set('date_from')} /></div>
         <div className="fld"><label htmlFor="bk-to">Até</label><input id="bk-to" type="date" value={filters.date_to} onChange={set('date_to')} /></div>
-      </div>
+    </>
+  );
+  const moreFilters = (
+    <>
+      {choices.map(([k, label, opts]) => (
+        <div className="fld" key={k}><label htmlFor={`bk-${k}`}>{label}</label>
+          <select id={`bk-${k}`} value={filters[k]} onChange={set(k)}>
+            {opts.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select></div>
+      ))}
+      {dates}
+    </>
+  );
+
+  return (
+    <div className="tab">
+      {phone ? (
+        <div className="filters filters-phone">
+        <div className="fld grow"><label htmlFor="bk-q">Pesquisar</label>
+          <input id="bk-q" placeholder="Nome, email ou referência…" value={filters.q} onChange={set('q')} /></div>
+          <button type="button" className="btn-filter" onClick={() => setFiltersOpen(true)} aria-label="Filtros">
+            <SlidersHorizontal size={18} aria-hidden="true" />{activeFilters > 0 && <span className="badge">{activeFilters}</span>}
+          </button>
+        </div>
+      ) : (
+        <div className="filters">
+        <div className="fld grow"><label htmlFor="bk-q">Pesquisar</label>
+          <input id="bk-q" placeholder="Nome, email ou referência…" value={filters.q} onChange={set('q')} /></div>
+        {moreFilters}
+        </div>
+      )}
+      <AnimatePresence>
+      {phone && filtersOpen && (
+        <Sheet title="Filtros" onClose={() => setFiltersOpen(false)}
+               footer={<div className="modal-actions"><button type="button" className="btn-ghost btn-tone t-neutral" onClick={clearFilters}>Limpar</button><button type="button" className="btn-red" onClick={() => setFiltersOpen(false)}>Ver {data.summary.count || 0} marcações</button></div>}>
+          {choices.map(([k, label, opts]) => (
+            <ChipGroup key={k} label={label} value={filters[k]} options={opts} onChange={(v) => setVal(k, v)} />
+          ))}
+          <div className="sheet-grid">{dates}</div>
+        </Sheet>
+      )}
+      </AnimatePresence>
 
       <div className="tbl-actions">
-        <button type="button" className="btn-add" onClick={() => setCreating(true)}>+ Nova marcação</button>
+        <Fab label="Nova marcação" onClick={() => setCreating(true)} />
       </div>
 
+      {phone ? (
+        <div className="bk-groups">
+          {groupByWhen(data.bookings).map((g) => (
+            <section key={g.label} className="bk-group">
+              <h4>{g.label}</h4>
+              <ul className="bk-cards">
+                {g.rows.map((b) => (
+                  <li key={b.reference}>
+                    <button type="button" className={`bk-card${b.status === 'cancelado' ? ' row-canc' : ''}`} onClick={() => setSelected(b)}>
+                      <span className="bk-when"><b>{b.slot_time}</b><small>{g.label === 'Hoje' || g.label === 'Amanhã' ? fmtDur(b.duration_minutes) : fmtDate(b.slot_date)}</small></span>
+                      <span className="bk-main">
+                        <span className="bk-name">{patientName(b)}</span>
+                        <span className="sub">{b.tipo_consulta}{b.children?.length ? ` · ${b.nome}` : ''}</span>
+                        <span className="bk-chips">
+                          <span className={`pill ${STATUS_CLS[b.status] || 'ok'}`}>{STATUS_LABEL[b.status] || b.status}</span>
+                          <span className={`pill ${b.regime === 'online' ? 'onl' : 'pres'}`}>{REGIME_LABEL[b.regime] || b.regime}</span>
+                          {b.regime === 'online' && !b.paid_in_full && b.status !== 'cancelado' && <span className="pill pend">Por pagar</span>}
+                        </span>
+                      </span>
+                      <ChevronRight size={18} className="bk-chev" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+          {!loading && data.bookings.length === 0 && <p className="empty">Sem marcações para estes filtros.</p>}
+        </div>
+      ) : (
       <div className="table-wrap">
         <table className="adm-table">
           <thead><tr>
@@ -221,7 +273,7 @@ export default function BookingsTab() {
                 <td data-label="Ref." className="ref">{b.reference}</td>
                 <td data-label="Data">{fmtDate(b.slot_date)}<div className="sub">{b.slot_time} · {fmtDur(b.duration_minutes)}</div></td>
                 <td data-label="Cliente">{b.nome}<div className="sub">{b.email} · {b.contacto}</div></td>
-                <td data-label="Consulta">{b.tipo_consulta}<div className="sub">{b.sujeito} · {b.idade}</div></td>
+                <td data-label="Consulta">{b.tipo_consulta}<div className="sub">{b.children?.length ? `${patientName(b)} · ` : ''}{b.sujeito} · {b.idade}</div></td>
                 <td data-label="Regime"><span className={`pill ${b.regime === 'online' ? 'onl' : 'pres'}`}>{REGIME_LABEL[b.regime] || b.regime}</span>{b.local_consulta && <div className="sub">{b.local_consulta}</div>}</td>
                 <td data-label="Preço">{Number(b.price).toFixed(0)}€<div>{payBadge(b)}</div>{b.payment_status && <div className="sub">{payLine(b)}</div>}</td>
                 <td data-label="Estado"><span className={`pill ${STATUS_CLS[b.status] || 'ok'}`}>{STATUS_LABEL[b.status] || b.status}</span></td>
@@ -239,6 +291,7 @@ export default function BookingsTab() {
           </tbody>
         </table>
       </div>
+      )}
 
       <div className="adm-foot">
         <span>{data.summary.count || 0} marcações · {data.summary.confirmed_count || 0} confirmadas</span>
@@ -253,6 +306,26 @@ export default function BookingsTab() {
         </div>
       )}
 
+      <AnimatePresence>
+      {selected && (
+        <Sheet title={`${fmtDate(selected.slot_date)} · ${selected.slot_time}`} onClose={() => setSelected(null)}
+               footer={(
+                 <div className="sheet-actions">
+                   <button type="button" className="btn-red" onClick={() => fromSheet(setEditing)(selected)}>Editar</button>
+                 </div>
+               )}>
+          <BookingDetails b={selected} onOpenClient={onOpenClient && selected.client ? () => { setSelected(null); onOpenClient(selected.client.id); } : null} />
+          <div className="sheet-more">
+            {selected.status !== 'cancelado' && <button type="button" className="btn-ghost btn-tone t-warn" onClick={() => fromSheet(openCancel)(selected)}><Ban size={16} aria-hidden="true" />Cancelar marcação</button>}
+            {selected.status === 'aguarda_pagamento' && selected.payment_status === 'pending' && <button type="button" className="btn-ghost btn-tone t-link" onClick={() => copyLink(selected.reference)}><Link2 size={16} aria-hidden="true" />Copiar link de pagamento</button>}
+            {selected.status === 'aguarda_pagamento' && selected.payment_link && <button type="button" className="btn-ghost btn-tone t-wa" onClick={() => sendWhatsApp(selected)}><MessageCircle size={16} aria-hidden="true" />Enviar link por WhatsApp</button>}
+            {selected.refundable > 0 && <button type="button" className="btn-ghost btn-tone t-refund" onClick={() => fromSheet(openRefund)(selected)}><Undo2 size={16} aria-hidden="true" />Reembolsar</button>}
+            <button type="button" className="btn-ghost btn-tone t-danger" onClick={() => { setSelected(null); setPendingDelete(selected.reference); }}><Trash2 size={16} aria-hidden="true" />Eliminar</button>
+          </div>
+        </Sheet>
+      )}
+      </AnimatePresence>
+      <AnimatePresence>
       {editing && (
         <EditBookingModal
           booking={editing} locations={locations}
@@ -266,6 +339,8 @@ export default function BookingsTab() {
           }}
         />
       )}
+      </AnimatePresence>
+      <AnimatePresence>
       {creating && (
         <EditBookingModal
           create locations={locations}
@@ -278,6 +353,8 @@ export default function BookingsTab() {
           }}
         />
       )}
+      </AnimatePresence>
+      <AnimatePresence>
       {pendingCancel && (
         <ConfirmModal
           title="Cancelar marcação"
@@ -309,6 +386,8 @@ export default function BookingsTab() {
           )}
         </ConfirmModal>
       )}
+      </AnimatePresence>
+      <AnimatePresence>
       {pendingRefund && (
         <ConfirmModal
           title="Reembolsar"
@@ -328,6 +407,8 @@ export default function BookingsTab() {
           </label>
         </ConfirmModal>
       )}
+      </AnimatePresence>
+      <AnimatePresence>
       {pendingDelete && (
         <ConfirmModal
           title="Eliminar marcação"
@@ -337,7 +418,78 @@ export default function BookingsTab() {
           onCancel={() => setPendingDelete(null)}
         />
       )}
+      </AnimatePresence>
       <Toast toast={toast} onDone={() => setToast(null)} />
+    </div>
+  );
+}
+
+// Read-only summary of a booking, for the phone's details sheet.
+function BookingDetails({ b, onOpenClient }) {
+  const phone = (b.client?.contacto || b.contacto || '').replace(/\s+/g, '');
+  const email = b.client?.email || b.email;
+  // Read from the calendar event, like the edit dialog, so a Meet changed in Google shows here.
+  const hasMeet = b.regime === 'online' && b.status === 'confirmado';
+  const [meet, setMeet] = useState({ ref: null, url: '' });
+  useEffect(() => {
+    if (!hasMeet) return;
+    let live = true;
+    adminApi.meetLink(b.reference).then((r) => { if (live) setMeet({ ref: b.reference, url: r.url || '' }); }).catch(() => {});
+    return () => { live = false; };
+  }, [hasMeet, b.reference]);
+  const meetUrl = hasMeet && meet.ref === b.reference ? meet.url : '';
+  return (
+    <div className="bk-detail">
+      <div className="bk-chips">
+        <span className={`pill ${STATUS_CLS[b.status] || 'ok'}`}>{STATUS_LABEL[b.status] || b.status}</span>
+        <span className={`pill ${b.regime === 'online' ? 'onl' : 'pres'}`}>{REGIME_LABEL[b.regime] || b.regime}</span>
+        {payBadge(b)}
+      </div>
+      <dl className="dl">
+        <dt>Cliente</dt>
+        <dd>
+          {onOpenClient ? <button type="button" className="link" onClick={onOpenClient}>{b.client.nome || b.nome}</button> : b.nome}
+          {b.client_mismatch && <span className="sub">No formulário: {b.nome} · {b.contacto}</span>}
+        </dd>
+        {b.children?.length > 0 && <><dt>Criança(s)</dt><dd>{patientName(b)} <span className="sub">{b.idade}</span></dd></>}
+        {!b.children?.length && b.idade && <><dt>Idade</dt><dd>{b.idade}</dd></>}
+        <dt>Consulta</dt><dd>{b.tipo_consulta}<span className="sub">{fmtDur(b.duration_minutes)}{b.is_first === true ? ' · Primeira' : b.is_first === false ? ' · Seguimento' : ''}</span></dd>
+        {b.local_consulta && <><dt>Local</dt><dd>{b.local_consulta}</dd></>}
+        <dt>Preço</dt><dd>{Number(b.price).toFixed(0)}€{b.payment_status && <span className="sub">{payLine(b)}</span>}</dd>
+        {meetUrl && <><dt>Meet</dt><dd><a className="link" href={meetUrl} target="_blank" rel="noopener noreferrer">{meetUrl.replace(/^https:\/\//, '')}</a></dd></>}
+        <dt>Ref.</dt><dd className="ref">{b.reference}</dd>
+      </dl>
+      {meetUrl && <a className="btn-ghost btn-tone t-meet btn-block" href={meetUrl} target="_blank" rel="noopener noreferrer"><Video size={17} aria-hidden="true" />Entrar no Google Meet</a>}
+      <div className="contact-row">
+        {phone && <a className="btn-ghost btn-tone t-call" href={`tel:${phone}`}><Phone size={16} aria-hidden="true" />Ligar</a>}
+        {phone && <a className="btn-ghost btn-tone t-wa" href={whatsappUrl(phone, '')} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} aria-hidden="true" />WhatsApp</a>}
+        {email && <a className="btn-ghost btn-tone t-mail" href={`mailto:${email}`}><Mail size={16} aria-hidden="true" />Email</a>}
+      </div>
+      {b.status !== 'cancelado' && (
+        <a className="btn-ghost btn-tone t-cal btn-block" href={adminApi.calendarUrl(b.reference)}>
+          <CalendarPlus size={16} aria-hidden="true" />Adicionar ao calendário do telemóvel
+        </a>
+      )}
+      {b.contexto && <p className="bk-context"><span className="fld-label">Contexto (indicado pelo cliente)</span>{b.contexto}</p>}
+    </div>
+  );
+}
+
+const STATUS_OPTS = [['all', 'Todos'], ['pendente', 'Pendente'], ['confirmado', 'Confirmado'], ['revisao', 'Necessita Alteração'], ['cancelado', 'Cancelado']];
+const REGIME_OPTS = [['all', 'Todos'], ['presencial', 'Presencial'], ['online', 'Online']];
+const PAY_OPTS = [['all', 'Todos'], ['pago', 'Pago'], ['por_pagar', 'Por pagar']];
+
+// One-tap choice row for the phone's filters sheet.
+function ChipGroup({ label, value, options, onChange }) {
+  return (
+    <div className="chip-fld" role="group" aria-label={label}>
+      <span className="fld-label">{label}</span>
+      <div className="chip-row">
+        {options.map(([v, l]) => (
+          <button key={v} type="button" aria-pressed={value === v} className={`chip-opt${value === v ? ' on' : ''}`}
+                  onClick={() => onChange(v)}>{l}</button>
+        ))}
+      </div>
     </div>
   );
 }

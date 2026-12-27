@@ -221,41 +221,52 @@ def _ics_text(value):
     return value.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
 
 
-def _calendar_links(booking):
-    """The Meet link and add-to-calendar shortcuts of a confirmed online consultation:
-    (html block, .ics text), or ("", None) when there is nothing to add yet."""
-    if (booking.regime or "").lower() != "online" or booking.status != "confirmado":
-        return "", None
-    link = calendar_service.get_meet_link(booking.google_event_id)
+def _stamp(dt):
+    return dt.strftime("%Y%m%dT%H%M%SZ")
+
+
+def _utc_span(booking):
     start = pytz.timezone(TIMEZONE).localize(
         datetime.combine(booking.slot_date, booking.slot_time)).astimezone(pytz.utc)
-    end = start + timedelta(minutes=int(booking.duration_minutes))
+    return start, start + timedelta(minutes=int(booking.duration_minutes))
 
-    def stamp(dt):
-        return dt.strftime("%Y%m%dT%H%M%SZ")
 
-    title = f"Consulta IB Nutrição — {booking.tipo_consulta}"
-    details = (f"Google Meet: {link}\n" if link else "") + f"Referência: {booking.reference}"
-    location = link or "Online"
-    gcal = "https://calendar.google.com/calendar/render?" + urlencode({
-        "action": "TEMPLATE", "text": title, "dates": f"{stamp(start)}/{stamp(end)}",
-        "details": details, "location": location,
-    })
+def booking_ics(booking, title, details, location, link=None):
+    """A one-event .ics file for the booking."""
+    start, end = _utc_span(booking)
     # shortcut: no 75-octet line folding; add it if a calendar app rejects long lines.
-    ics = "\r\n".join([
+    return "\r\n".join([
         "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//IB Nutricao//Marcacoes//PT", "METHOD:PUBLISH",
         "BEGIN:VEVENT",
         # Stable per booking, so the file from a reschedule updates the same entry.
         f"UID:{booking.reference}@inesbandarranutricao.com",
-        f"DTSTAMP:{stamp(datetime.now(pytz.utc))}",
-        f"DTSTART:{stamp(start)}",
-        f"DTEND:{stamp(end)}",
+        f"DTSTAMP:{_stamp(datetime.now(pytz.utc))}",
+        f"DTSTART:{_stamp(start)}",
+        f"DTEND:{_stamp(end)}",
         f"SUMMARY:{_ics_text(title)}",
         f"DESCRIPTION:{_ics_text(details)}",
         f"LOCATION:{_ics_text(location)}",
         *([f"URL:{link}"] if link else []),
         "END:VEVENT", "END:VCALENDAR",
     ]) + "\r\n"
+
+
+def _calendar_links(booking):
+    """The Meet link and add-to-calendar shortcuts of a confirmed online consultation:
+    (html block, .ics text), or ("", None) when there is nothing to add yet."""
+    if (booking.regime or "").lower() != "online" or booking.status != "confirmado":
+        return "", None
+    link = calendar_service.get_meet_link(booking.google_event_id)
+    start, end = _utc_span(booking)
+
+    title = f"Consulta IB Nutrição — {booking.tipo_consulta}"
+    details = (f"Google Meet: {link}\n" if link else "") + f"Referência: {booking.reference}"
+    location = link or "Online"
+    gcal = "https://calendar.google.com/calendar/render?" + urlencode({
+        "action": "TEMPLATE", "text": title, "dates": f"{_stamp(start)}/{_stamp(end)}",
+        "details": details, "location": location,
+    })
+    ics = booking_ics(booking, title, details, location, link)
 
     button = ("display:inline-block;padding:12px 28px;border-radius:8px;text-decoration:none;"
               "font-weight:600;font-size:0.95rem;")

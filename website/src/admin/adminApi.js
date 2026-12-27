@@ -45,4 +45,14 @@ export const adminApi = {
   newPaymentLink: (ref) => req(`/bookings/${ref}/payment-link`, { method: 'POST' }),
   emailPaymentLink: (ref) => req(`/bookings/${ref}/payment-link/email`, { method: 'POST' }),
   meetLink: (ref) => req(`/bookings/${ref}/meet-link`),
+  // A plain link (not fetch), so the phone hands the .ics to its calendar app.
+  calendarUrl: (ref) => `/api/admin/bookings/${encodeURIComponent(ref)}/calendar.ics`,
+  clients: (q) => req('/clients?' + new URLSearchParams(q ? { q } : {}).toString()),
+  client: (id) => req(`/clients/${id}`),
+  createClient: (data) => req('/clients', { method: 'POST', body: JSON.stringify(data) }),
+  editClient: (id, data) => req(`/clients/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteClient: (id) => req(`/clients/${id}`, { method: 'DELETE' }),
+  createChild: (id, data) => req(`/clients/${id}/children`, { method: 'POST', body: JSON.stringify(data) }),
+  editChild: (id, childId, data) => req(`/clients/${id}/children/${childId}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteChild: (id, childId) => req(`/clients/${id}/children/${childId}`, { method: 'DELETE' }),
 };

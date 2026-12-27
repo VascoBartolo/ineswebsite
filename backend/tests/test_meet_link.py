@@ -148,3 +148,27 @@ def test_rate_limited_note_is_retried(app, monkeypatch):
     uri, method, body, _ = http.request_sequence[-1]
     assert len(http.request_sequence) == 4 and method == "PATCH"
     assert MEET in json.loads(body)["description"]
+
+
+def _admin(client):
+    from conftest import TEST_PASSWORD
+    assert client.post("/api/admin/login", json={"password": TEST_PASSWORD}).status_code == 200
+    return client
+
+
+def test_admin_calendar_file(app, monkeypatch):
+    from models import db
+    monkeypatch.setattr(calendar_service, "get_meet_link", lambda eid: MEET)
+    b = make_booking(reference="IB-CAL00001", contexto="dados de saúde")
+    db.session.add(b)
+    db.session.commit()
+    c = app.test_client()
+    assert c.get("/api/admin/bookings/IB-CAL00001/calendar.ics").status_code == 401
+
+    r = _admin(c).get("/api/admin/bookings/ib-cal00001/calendar.ics")
+    assert r.status_code == 200 and r.mimetype == "text/calendar"
+    body = r.get_data(as_text=True)
+    assert "UID:IB-CAL00001@inesbandarranutricao.com" in body
+    assert f"URL:{MEET}" in body and "SUMMARY:[IB]" in body
+    assert "saúde" not in body
+    assert c.get("/api/admin/bookings/IB-NOPE0000/calendar.ics").status_code == 404

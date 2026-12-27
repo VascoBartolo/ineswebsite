@@ -1,16 +1,28 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { BarChart3, CalendarDays, Users } from 'lucide-react';
 import { adminApi } from './adminApi';
 import BookingsTab from './BookingsTab';
+import ClientsTab from './ClientsTab';
 import StatsTab from './StatsTab';
 
 const TABS = [
-  { id: 'bookings', label: 'Marcações' },
-  { id: 'stats', label: 'Estatísticas' },
+  { id: 'clients', label: 'Clientes', Icon: Users },
+  { id: 'bookings', label: 'Marcações', Icon: CalendarDays },
+  { id: 'stats', label: 'Estatísticas', Icon: BarChart3 },
 ];
 
 export default function AdminDashboard({ onLogout }) {
   const [tab, setTab] = useState('bookings');
+  // A tapped notification opens /admin?ref=…: that booking, found through the search.
+  const [ref] = useState(() => {
+    const r = new URLSearchParams(window.location.search).get('ref');
+    if (r) window.history.replaceState(null, '', '/admin');
+    return r || '';
+  });
+  // A booking's "Ver cliente" switches tabs and opens that profile.
+  const [openClient, setOpenClient] = useState(null);
+  const showClient = (id) => { setOpenClient(id); setTab('clients'); };
 
   const logout = async () => {
     try { await adminApi.logout(); } finally { onLogout(); }
@@ -26,7 +38,9 @@ export default function AdminDashboard({ onLogout }) {
             <small>Painel de Administração</small>
           </div>
         </div>
-        <button className="admin-logout" onClick={logout}>Terminar sessão</button>
+        <div className="admin-top-actions">
+          <button className="admin-logout" onClick={logout}>Terminar sessão</button>
+        </div>
       </header>
 
       <div className="admin-tabs" role="tablist" aria-label="Secções do painel">
@@ -39,7 +53,7 @@ export default function AdminDashboard({ onLogout }) {
             aria-selected={tab === t.id}
             aria-controls="admin-panel"
             className={tab === t.id ? 'on' : ''}
-            onClick={() => setTab(t.id)}
+            onClick={() => { setTab(t.id); setOpenClient(null); }}
           >
             {tab === t.id && (
               <motion.span
@@ -49,7 +63,7 @@ export default function AdminDashboard({ onLogout }) {
                 transition={{ type: 'spring', stiffness: 420, damping: 34 }}
               />
             )}
-            <span className="tab-label">{t.label}</span>
+            <span className="tab-label"><t.Icon className="tab-icon" size={20} aria-hidden="true" />{t.label}</span>
           </button>
         ))}
       </div>
@@ -65,7 +79,9 @@ export default function AdminDashboard({ onLogout }) {
           exit={{ opacity: 0, y: -10 }}
           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
         >
-          {tab === 'bookings' ? <BookingsTab /> : <StatsTab />}
+          {tab === 'bookings' ? <BookingsTab onOpenClient={showClient} initialQuery={ref} />
+            : tab === 'clients' ? <ClientsTab openId={openClient} />
+            : <StatsTab />}
         </motion.div>
       </AnimatePresence>
     </div>
