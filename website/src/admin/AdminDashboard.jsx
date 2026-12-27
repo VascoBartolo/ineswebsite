@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { BarChart3, CalendarDays, Users } from 'lucide-react';
 import { adminApi } from './adminApi';
 import BookingsTab from './BookingsTab';
@@ -72,22 +72,19 @@ export default function AdminDashboard({ onLogout }) {
         ))}
       </div>
 
-      <AnimatePresence mode="wait">
-        <motion.div
+      <motion.div
           key={tab}
           id="admin-panel"
           role="tabpanel"
           aria-labelledby={`admin-tab-${tab}`}
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -10 }}
-          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.16, ease: 'easeOut' }}
         >
           {tab === 'bookings' ? <BookingsTab onOpenClient={showClient} initialQuery={ref} />
             : tab === 'clients' ? <ClientsTab openId={openClient} />
             : <StatsTab />}
         </motion.div>
-      </AnimatePresence>
       <Toast toast={toast} onDone={() => setToast(null)} />
     </div>
   );

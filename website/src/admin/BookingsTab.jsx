@@ -11,7 +11,7 @@ import Sheet from './Sheet';
 import { useIsPhone } from './useIsPhone';
 import Fab from './Fab';
 
-const EMPTY_RESULT = { bookings: [], summary: {}, pagination: { total: 0, pages: 1, per_page: 30 } };
+const EMPTY_RESULT = { bookings: [], summary: {}, pagination: { total: 0, pages: 1, per_page: 25 } };
 
 export default function BookingsTab({ onOpenClient, initialQuery = '' }) {
   const phone = useIsPhone();
@@ -20,6 +20,7 @@ export default function BookingsTab({ onOpenClient, initialQuery = '' }) {
   const [filters, setFilters] = useState({ q: initialQuery, status: 'all', regime: 'all', payment: 'all', local_consulta: '', date_from: '', date_to: '' });
   const [searchQ, setSearchQ] = useState(initialQuery);
   const [page, setPage] = useState(1);
+  const goPage = (p) => { setPage(p); window.scrollTo({ top: 0 }); };
   const [locations, setLocations] = useState([]);
   const [editing, setEditing] = useState(null);
   const [creating, setCreating] = useState(false);
@@ -43,13 +44,12 @@ export default function BookingsTab({ onOpenClient, initialQuery = '' }) {
 
   // Keyed on content, so a keystroke that only changes the not-yet-debounced
   // search text does not refetch an identical query.
-  const queryKey = JSON.stringify({ ...filters, q: searchQ, page, order, phone });
+  const queryKey = JSON.stringify({ ...filters, q: searchQ, page, order });
   const params = useMemo(() => {
-    const { page: pg, order: ord, phone: ph, ...f } = JSON.parse(queryKey);
+    const { page: pg, order: ord, ...f } = JSON.parse(queryKey);
     const active = Object.fromEntries(Object.entries(f).filter(([, v]) => v && v !== 'all'));
-    // shortcut: the phone groups one page of 100 by date, enough for a small
-    // practice; past that the older ones are on the next page.
-    return { ...active, page: pg, per_page: ph ? 100 : 30, order: ord };
+    // 25 a page on every screen: a phone groups the page it has by date.
+    return { ...active, page: pg, per_page: 25, order: ord };
   }, [queryKey]);
   const requestKey = `${queryKey}#${reloadTick}`;
 
@@ -300,9 +300,9 @@ export default function BookingsTab({ onOpenClient, initialQuery = '' }) {
 
       {pagination.pages > 1 && (
         <div className="pagination">
-          <button type="button" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>← Anterior</button>
+          <button type="button" disabled={page <= 1} onClick={() => goPage(page - 1)}>← Anterior</button>
           <span>Página {page} de {pagination.pages}</span>
-          <button type="button" disabled={page >= pagination.pages} onClick={() => setPage((p) => p + 1)}>Seguinte →</button>
+          <button type="button" disabled={page >= pagination.pages} onClick={() => goPage(page + 1)}>Seguinte →</button>
         </div>
       )}
 

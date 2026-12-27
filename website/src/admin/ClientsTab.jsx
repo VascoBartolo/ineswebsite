@@ -12,6 +12,9 @@ export default function ClientsTab({ openId }) {
   const [q, setQ] = useState('');
   const [searchQ, setSearchQ] = useState('');
   const [clients, setClients] = useState(null);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const goPage = (p) => { setPage(p); window.scrollTo({ top: 0 }); };
   const [error, setError] = useState(false);
   const [open, setOpen] = useState(openId ?? null);
   const [creating, setCreating] = useState(false);
@@ -20,16 +23,16 @@ export default function ClientsTab({ openId }) {
   const reload = () => setTick((t) => t + 1);
 
   useEffect(() => {
-    const t = setTimeout(() => setSearchQ(q.trim()), 300);
+    const t = setTimeout(() => { setSearchQ(q.trim()); setPage(1); }, 300);
     return () => clearTimeout(t);
   }, [q]);
   useEffect(() => {
     let live = true;
-    adminApi.clients(searchQ)
-      .then((r) => { if (live) { setClients(r.clients); setError(false); } })
+    adminApi.clients(searchQ, page)
+      .then((r) => { if (live) { setClients(r.clients); setPages(r.pagination.pages); setError(false); } })
       .catch(() => { if (live) setError(true); });
     return () => { live = false; };
-  }, [searchQ, tick]);
+  }, [searchQ, page, tick]);
 
   return (
     <div className="tab">
@@ -71,6 +74,13 @@ export default function ClientsTab({ openId }) {
           ))}
           {clients.length === 0 && <li className="empty">{searchQ ? 'Nenhum cliente encontrado.' : 'Ainda não há clientes.'}</li>}
         </ul>
+      )}
+      {pages > 1 && (
+        <div className="pagination">
+          <button type="button" disabled={page <= 1} onClick={() => goPage(page - 1)}>← Anterior</button>
+          <span>Página {page} de {pages}</span>
+          <button type="button" disabled={page >= pages} onClick={() => goPage(page + 1)}>Seguinte →</button>
+        </div>
       )}
 
       <AnimatePresence>

@@ -158,3 +158,17 @@ def test_admin_list_clients_search_and_flags(client, app):
     assert rows[0]["por_completar"] is True and rows[1]["pendentes"] == 1
     r = client.get("/api/admin/clients?q=zé")
     assert [c["email"] for c in r.get_json()["clients"]] == ["b@x.pt"]
+
+
+def test_clients_list_is_paged(client, app):
+    with app.app_context():
+        db.session.add_all([Client(email=f"c{i:02d}@x.pt", nome=f"Cliente {i:02d}") for i in range(30)])
+        db.session.commit()
+    _login(client)
+    first = client.get("/api/admin/clients").get_json()
+    assert len(first["clients"]) == 25
+    assert first["pagination"] == {"page": 1, "per_page": 25, "total": 30, "pages": 2}
+    second = client.get("/api/admin/clients?page=2").get_json()
+    assert [c["nome"] for c in second["clients"]] == [f"Cliente {i}" for i in range(25, 30)]
+    found = client.get("/api/admin/clients?q=cliente 07").get_json()
+    assert [c["email"] for c in found["clients"]] == ["c07@x.pt"] and found["pagination"]["pages"] == 1

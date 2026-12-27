@@ -199,7 +199,7 @@ def list_bookings():
 
     # Out-of-range numbers are clamped; only non-numbers are rejected.
     page = max(1, int_arg("page", 1, -10**9, 10**9))
-    per_page = min(100, max(1, int_arg("per_page", 30, -10**9, 10**9)))
+    per_page = min(100, max(1, int_arg("per_page", 25, -10**9, 10**9)))
     total = q.count()
     rows = q.offset((page - 1) * per_page).limit(per_page).all()
 
@@ -810,10 +810,14 @@ def list_clients():
             Client.contacto.like(like),
             Client.children.any(db.func.lower(Child.nome).like(like)),
         ))
-    # shortcut: no paging, fine for a practice of tens of families; page like
-    # /bookings once it passes a few hundred clients.
-    rows = q.order_by(Client.nome.is_(None).desc(), db.func.lower(Client.nome), Client.id).limit(500).all()
-    return jsonify({"clients": [_client_dict(c) for c in rows]})
+    page = max(1, int_arg("page", 1, -10**9, 10**9))
+    per_page = min(100, max(1, int_arg("per_page", 25, -10**9, 10**9)))
+    total = q.count()
+    rows = (q.order_by(Client.nome.is_(None).desc(), db.func.lower(Client.nome), Client.id)
+            .offset((page - 1) * per_page).limit(per_page).all())
+    return jsonify({"clients": [_client_dict(c) for c in rows],
+                    "pagination": {"page": page, "per_page": per_page, "total": total,
+                                   "pages": max(1, -(-total // per_page))}})
 
 
 @admin_bp.route("/clients/<int:client_id>")
