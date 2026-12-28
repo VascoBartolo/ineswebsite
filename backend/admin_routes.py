@@ -1,4 +1,5 @@
 import time
+import unicodedata
 from datetime import timedelta
 
 import stripe
@@ -156,6 +157,23 @@ def _purge_expired_bookings():
     db.session.commit()
 
 
+_ACCENTED = "áàâãäéèêëíìîïóòôõöúùûüçñÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑ"
+
+
+def _fold(text):
+    """Lowercase without accents, so "jose" finds "José"."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
+
+
+def _fold_col(col):
+    # Nested replace works on SQLite and Postgres alike; SQLite's lower() only folds A–Z,
+    # hence the capitals in _ACCENTED.
+    expr = db.func.lower(col)
+    for c in _ACCENTED:
+        expr = db.func.replace(expr, c, _fold(c))
+    return expr
+
+
 @admin_bp.route("/bookings")
 @auth.require_admin
 def list_bookings():
@@ -169,7 +187,7 @@ def list_bookings():
     sujeito = request.args.get("sujeito", "").strip()
     date_from = date_arg("date_from")
     date_to = date_arg("date_to")
-    search = request.args.get("q", "").strip().lower()
+    search = _fold(request.args.get("q", "").strip())
 
     if status in ("pendente", "confirmado", "revisao", "cancelado"):
         q = q.filter(Booking.status == status)
@@ -191,7 +209,7 @@ def list_bookings():
         escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         like = f"%{escaped}%"
         q = q.filter(db.or_(
-            db.func.lower(Booking.nome).like(like),
+            _fold_col(Booking.nome).like(like),
             db.func.lower(Booking.email).like(like),
             db.func.lower(Booking.reference).like(like),
         ))
@@ -808,15 +826,15 @@ def _get_client(client_id):
 @auth.require_admin
 def list_clients():
     q = Client.query.options(db.selectinload(Client.bookings), db.selectinload(Client.children))
-    search = request.args.get("q", "").strip().lower()
+    search = _fold(request.args.get("q", "").strip())
     if search:
         escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         like = f"%{escaped}%"
         q = q.filter(db.or_(
-            db.func.lower(Client.nome).like(like),
+            _fold_col(Client.nome).like(like),
             Client.email.like(like),
             Client.contacto.like(like),
-            Client.children.any(db.func.lower(Child.nome).like(like)),
+            Client.children.any(_fold_col(Child.nome).like(like)),
         ))
     page = max(1, int_arg("page", 1, -10**9, 10**9))
     per_page = min(100, max(1, int_arg("per_page", 25, -10**9, 10**9)))
