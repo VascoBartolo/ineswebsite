@@ -156,8 +156,10 @@ def test_admin_list_clients_search_and_flags(client, app):
     rows = r.get_json()["clients"]
     assert [c["email"] for c in rows] == ["b@x.pt", "a@x.pt"]  # "Por completar" first
     assert rows[0]["por_completar"] is True and rows[1]["pendentes"] == 1
-    r = client.get("/api/admin/clients?q=zé")
-    assert [c["email"] for c in r.get_json()["clients"]] == ["b@x.pt"]
+    for q in ("zé", "ZE", "bebe ze"):
+        r = client.get(f"/api/admin/clients?q={q}")
+        assert [c["email"] for c in r.get_json()["clients"]] == ["b@x.pt"]
+    assert [c["email"] for c in client.get("/api/admin/clients?q=ALÍCE").get_json()["clients"]] == ["a@x.pt"]
 
 
 def test_clients_list_is_paged(client, app):

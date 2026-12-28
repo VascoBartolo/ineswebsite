@@ -36,6 +36,8 @@ def test_filter_by_status_and_search(client, app):
     _auth(client)
     assert len(client.get("/api/admin/bookings?status=cancelado").get_json()["bookings"]) == 1
     assert len(client.get("/api/admin/bookings?q=ana").get_json()["bookings"]) == 1
+    for q in ("joao", "JOAO", "jõão"):
+        assert [b["reference"] for b in client.get(f"/api/admin/bookings?q={q}").get_json()["bookings"]] == ["IB-B"]
 
 
 def test_filter_by_date_range(client, app):
