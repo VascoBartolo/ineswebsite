@@ -1133,6 +1133,24 @@
   .form-nav .btn-secondary { margin-right: 0; }
   .form-nav .btn-primary,
   .form-nav .btn-secondary { width: 100%; text-align: center; }
+
+  /* Phones: no card around the whole tab, so content is at most one box deep. */
+  .form-card,
+  .lookup-wrapper,
+  .success-screen { background: none; box-shadow: none; border-radius: 0; padding: 0.25rem 0 0; }
+  .p-field input,
+  .p-field textarea { background: var(--white); }
+
+  .lookup-result,
+  .success-details { background: var(--white); border: none; box-shadow: var(--shadow-soft); padding: 1.1rem 1.1rem 1.25rem; }
+  .lr-row,
+  .success-row { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); align-items: baseline; }
+  .lr-row strong,
+  .success-row strong { text-align: left; }
+
+  .confirm-box,
+  .cancelled-notice { background: none; border: none; border-radius: 0; border-top: 1px solid var(--blush); padding: 1rem 0 0; }
+  .confirm-actions > button { flex: 1 1 100%; }
 }
 
 @media (max-width: 480px) {
@@ -1149,8 +1167,8 @@
 }
 
 @media (max-width: 420px) {
-  .booking-tabs { overflow-x: auto; }
-  .booking-tab { font-size: 0.78rem; padding: 0.65rem 1rem; white-space: nowrap; }
+  /* Two equal tabs that wrap if needed, instead of a scrolling strip with a scrollbar. */
+  .booking-tab { flex: 1; font-size: 0.78rem; padding: 0.65rem 0.25rem; text-align: center; }
 }
 
 /* Legal links in the booking page's own footer. The booking flow is where
