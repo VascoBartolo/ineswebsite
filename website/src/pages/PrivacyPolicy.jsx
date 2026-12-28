@@ -299,6 +299,12 @@ export default function PrivacyPolicy() {
             consultas online, nos termos do ponto 3.6.
           </li>
           <li>
+            <strong>Microsoft Ireland Operations Limited (Microsoft Entra External ID)</strong> —
+            início de sessão no painel de administração, reservado à nutricionista. Trata apenas
+            o e-mail, o nome e os dados técnicos de início de sessão das contas de administração,
+            alojados no Espaço Económico Europeu. Não recebe dados de clientes nem de marcações.
+          </li>
+          <li>
             <strong>Stripe Payments Europe, Ltd. (Irlanda)</strong> — processamento dos
             pagamentos das consultas online, nos termos do ponto 3.7. Para a prevenção de fraude
             e o cumprimento das suas próprias obrigações legais (designadamente de

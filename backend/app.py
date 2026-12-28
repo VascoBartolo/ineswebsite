@@ -66,6 +66,7 @@ app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config["ADMIN_PASSWORD_HASH"] = os.environ.get("ADMIN_PASSWORD_HASH", "")
 app.config["ADMIN_TOKEN_SECRET"] = os.environ.get("ADMIN_TOKEN_SECRET", "")
 app.config["ADMIN_COOKIE_SECURE"] = os.environ.get("ADMIN_COOKIE_SECURE", "true").lower() == "true"
+app.config["ADMIN_PASSWORD_LOGIN"] = os.environ.get("ADMIN_PASSWORD_LOGIN", "") == "1"
 # Cap request bodies so an oversized payload can't exhaust memory. Bookings and
 # contact messages are small; 64 KB is generous. Over-limit -> 413.
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
@@ -88,7 +89,15 @@ app.register_blueprint(booking_action_bp)
 from payment_routes import payment_bp
 app.register_blueprint(payment_bp)
 
+import oidc
+from auth_routes import auth_bp
+app.register_blueprint(auth_bp)
+if app.config["ADMIN_COOKIE_SECURE"] and not app.config["ADMIN_PASSWORD_LOGIN"] and not oidc.enabled():
+    logger.warning("No admin sign-in available: set OIDC_AUTHORITY/OIDC_CLIENT_ID/OIDC_CLIENT_SECRET or ADMIN_PASSWORD_LOGIN=1")
+
 limiter.limit("5 per minute")(app.view_functions["admin.login"])
+limiter.limit("20 per minute")(app.view_functions["auth.start"])
+limiter.limit("20 per minute")(app.view_functions["auth.callback"])
 # Booking-action links are clicked by the nutritionist from email; keep them usable
 # but bounded against abuse of the (signed) endpoints.
 limiter.limit("30 per minute")(app.view_functions["booking_action.action_page"])

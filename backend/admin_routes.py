@@ -6,6 +6,7 @@ from flask import Blueprint, Response, request, jsonify
 from werkzeug.exceptions import NotFound
 
 import auth
+import oidc
 from models import (
     db, Booking, Child, Client, LoginAttempt, MAX_CHILDREN_PER_BOOKING, PushSubscription, age_months,
     find_or_create_child, find_or_create_client, generate_unique_reference, utcnow,
@@ -28,9 +29,10 @@ admin_bp = Blueprint("admin", __name__, url_prefix="/api/admin")
 def renew_session(response):
     # Sliding session: active use keeps her signed in; an idle or stolen cookie
     # lapses TOKEN_MAX_AGE after its last renewal.
-    if (request.endpoint not in ("admin.login", "admin.logout")
-            and auth.token_needs_renewal(request.cookies.get(auth.COOKIE_NAME))):
-        auth.set_auth_cookie(response, auth.issue_token())
+    token = request.cookies.get(auth.COOKIE_NAME)
+    if request.endpoint not in ("admin.login", "admin.logout") and auth.token_needs_renewal(token):
+        data = auth.token_data(token)
+        auth.set_auth_cookie(response, auth.issue_token(data.get("via"), data.get("since")))
     return response
 
 
@@ -40,6 +42,8 @@ LOGIN_WINDOW = timedelta(minutes=15)
 
 @admin_bp.route("/login", methods=["POST"])
 def login():
+    if not auth.password_login_enabled():
+        return jsonify({"error": "password_login_disabled"}), 403
     data = json_body()
     password = data.get("password")
     if not isinstance(password, str):
@@ -68,14 +72,18 @@ def login():
 
 @admin_bp.route("/logout", methods=["POST"])
 def logout():
-    resp = jsonify({"ok": True})
+    # A session from Entra is ended there too, or the next "Entrar" would skip the password.
+    via = auth.token_data(request.cookies.get(auth.COOKIE_NAME)).get("via")
+    logout_url = oidc.end_session_url(oidc.SITE_URL + "/admin") if via == "entra" else None
+    resp = jsonify({"ok": True, "logout_url": logout_url})
     return auth.clear_auth_cookie(resp)
 
 
 @admin_bp.route("/session")
 def session():
     token = request.cookies.get(auth.COOKIE_NAME)
-    return jsonify({"authenticated": auth.verify_token(token)})
+    return jsonify({"authenticated": auth.verify_token(token),
+                    "password_login": auth.password_login_enabled(), "entra": oidc.enabled()})
 
 
 def _booking_admin_dict(b):

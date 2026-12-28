@@ -8,9 +8,10 @@ import './admin.css';
 export default function AdminPage() {
   usePageTitle('Painel de Administração');
   const [state, setState] = useState('loading'); // loading | out | in
+  const [config, setConfig] = useState(null); // which sign-in methods the backend offers
 
   const check = () => adminApi.session()
-    .then((r) => setState(r.authenticated ? 'in' : 'out'))
+    .then((r) => { setConfig(r); setState(r.authenticated ? 'in' : 'out'); })
     .catch(() => setState('out'));
 
   useEffect(() => { check(); }, []);
@@ -38,6 +39,6 @@ export default function AdminPage() {
     </>
   );
   if (state === 'loading') return <>{noindex}<div className="admin-loading">A carregar…</div></>;
-  if (state === 'out') return <>{noindex}<AdminLogin onSuccess={() => setState('in')} /></>;
+  if (state === 'out') return <>{noindex}<AdminLogin config={config} onSuccess={() => setState('in')} /></>;
   return <>{noindex}<AdminDashboard onLogout={() => setState('out')} /></>;
 }
