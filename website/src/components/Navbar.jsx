@@ -123,10 +123,10 @@ export default function Navbar() {
             ref={panelRef}
             aria-label="Menu"
             className="navbar-mobile"
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.3 }}
+            initial={{ opacity: 0, transform: 'translateY(-8px)' }}
+            animate={{ opacity: 1, transform: 'translateY(0px)' }}
+            exit={{ opacity: 0, transform: 'translateY(-8px)' }}
+            transition={{ duration: 0.22, ease: 'easeOut' }}
           >
             {navLinks.map((link) => (
               <a

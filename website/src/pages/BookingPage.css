@@ -657,7 +657,7 @@
 
 .personal-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 1.1rem;
 }
 
@@ -665,6 +665,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
+  min-width: 0;
 }
 
 .p-field.full-width { grid-column: 1 / -1; }
@@ -693,6 +694,16 @@
   resize: vertical;
   width: 100%;
 }
+
+/* iOS Safari gives native date inputs a fixed min width that ignores width:100% and overflows. */
+.p-field input[type="date"] {
+  -webkit-appearance: none;
+  appearance: none;
+  min-width: 0;
+  min-height: 46px;
+  display: block;
+}
+.p-field input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 
 .p-field input:focus,
 .p-field textarea:focus {
@@ -1112,7 +1123,7 @@
 
   .cal-picker { max-width: 100%; }
 
-  .personal-grid { grid-template-columns: 1fr; }
+  .personal-grid { grid-template-columns: minmax(0, 1fr); }
   .p-field.full-width { grid-column: 1; }
 
   .choice-card { min-width: 0; padding: 1.1rem 0.75rem; }

@@ -10,7 +10,6 @@
 
 .navbar.scrolled {
   background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(12px);
   box-shadow: 0 2px 20px rgba(185, 68, 72, 0.1);
 }
 
