@@ -64,8 +64,10 @@
 
 /* ---------- Tabs ---------- */
 .admin-tabs {
-  display: flex; gap: 4px; background: #fff; border: 1px solid var(--line);
-  border-radius: 12px; padding: 4px; width: fit-content; margin: 0 auto 24px;
+  --pad: 4px; --gap: 4px;
+  position: relative; display: grid; grid-template-columns: repeat(3, 1fr);
+  gap: var(--gap); background: #fff; border: 1px solid var(--line);
+  border-radius: 12px; padding: var(--pad); width: fit-content; margin: 0 auto 24px;
   box-shadow: 0 4px 18px rgba(185, 68, 72, .06); max-width: 1080px;
 }
 .admin-tabs button {
@@ -74,7 +76,13 @@
   transition: color .2s ease;
 }
 .admin-tabs button.on { color: #fff; font-weight: 600; }
-.tab-pill { position: absolute; inset: 0; background: var(--red); border-radius: 9px; z-index: 0; }
+.tab-pill {
+  position: absolute; top: var(--pad); bottom: var(--pad); left: var(--pad); z-index: 0;
+  width: calc((100% - 2 * var(--pad) - 2 * var(--gap)) / 3);
+  background: var(--red); border-radius: 9px; pointer-events: none;
+  transform: translateX(calc(var(--i) * (100% + var(--gap))));
+  transition: transform .34s cubic-bezier(.32, .72, 0, 1); will-change: transform;
+}
 .tab-label { position: relative; z-index: 1; }
 
 .tab { max-width: 1080px; margin: 0 auto; }
@@ -480,7 +488,7 @@
   .admin-tabs {
     position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 60;
     width: auto; max-width: none; margin: 0; display: grid; grid-template-columns: repeat(3, 1fr);
-    border-radius: 20px; padding: 6px; box-shadow: 0 10px 34px rgba(44, 26, 26, .16);
+    --pad: 6px; border-radius: 20px; box-shadow: 0 10px 34px rgba(44, 26, 26, .16);
   }
   .admin-tabs button { padding: 7px 4px; min-height: 54px; border-radius: 15px; font-size: .74rem; }
   .tab-pill { border-radius: 15px; }
@@ -520,7 +528,7 @@
   .adm-foot { margin-top: 18px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .bk-card, .cl-card, .cl-bk { transition: none; }
+  .bk-card, .cl-card, .cl-bk, .tab-pill { transition: none; }
 }
 
 /* ---------- Header app controls ---------- */
