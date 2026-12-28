@@ -13,3 +13,7 @@ flask-limiter==3.5.1
 stripe==15.6.1
 # Web Push (VAPID) notifications to the admin's installed app.
 pywebpush==2.5.0
+# Admin sign-in with Microsoft Entra External ID (OIDC); joserfc checks the ID token.
+authlib==1.10.0
+joserfc==1.8.0
+requests==2.34.2

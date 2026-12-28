@@ -30,7 +30,9 @@ export default function AdminDashboard({ onLogout }) {
   const showClient = (id) => { setOpenClient(id); setTab('clients'); };
 
   const logout = async () => {
-    try { await adminApi.logout(); } finally { onLogout(); }
+    const r = await adminApi.logout().catch(() => ({}));
+    // A Microsoft session is ended there too; the tenant then returns to /admin.
+    if (r.logout_url) window.location.assign(r.logout_url); else onLogout();
   };
 
   return (

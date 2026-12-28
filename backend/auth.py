@@ -10,6 +10,7 @@ COOKIE_NAME = "admin_token"
 COOKIE_PATH = "/api/admin"
 TOKEN_MAX_AGE = 60 * 60 * 24 * 7  # 7 days since the last renewal
 TOKEN_RENEW_AFTER = 60 * 60 * 24  # re-issue at most once a day
+SESSION_MAX_AGE = 60 * 60 * 24 * 30  # sign in again 30 days after the last real sign-in, however active
 _SALT = "ib-admin-session"
 
 # Booking-action links in the nutritionist's email are clicked without a login
@@ -92,23 +93,44 @@ def verify_password(password):
     return check_password_hash(stored, password)
 
 
-def issue_token():
-    return _serializer().dumps({"role": "admin"})
+def password_login_enabled():
+    # Production is where the cookie is Secure (the default); local dev and tests
+    # run over http with ADMIN_COOKIE_SECURE=false. ADMIN_PASSWORD_LOGIN=1 is the
+    # production fallback for when Entra is down or Inês is locked out.
+    return (current_app.config.get("ADMIN_PASSWORD_LOGIN", False)
+            or not current_app.config.get("ADMIN_COOKIE_SECURE", True))
+
+
+def issue_token(via=None, since=None):
+    """`via` records how the admin signed in ("entra"), so logout can end that session too.
+    `since` is when she last signed in for real; renewals carry it over unchanged."""
+    data = {"role": "admin", "since": since or int(time.time())}
+    if via:
+        data["via"] = via
+    return _serializer().dumps(data)
+
+
+def token_data(token, max_age=TOKEN_MAX_AGE):
+    """The payload of a valid admin token, else {}."""
+    try:
+        data = _serializer().loads(token or "", max_age=max_age)
+    except (BadSignature, SignatureExpired):
+        return {}
+    if not isinstance(data, dict) or data.get("role") != "admin":
+        return {}
+    # Tokens from before the 30-day limit carry no `since`; their next renewal starts the clock.
+    if data.get("since") and time.time() - data["since"] > SESSION_MAX_AGE:
+        return {}
+    return data
 
 
 def verify_token(token, max_age=TOKEN_MAX_AGE):
-    if not token:
-        return False
-    try:
-        data = _serializer().loads(token, max_age=max_age)
-    except (BadSignature, SignatureExpired):
-        return False
-    return data.get("role") == "admin"
+    return bool(token_data(token, max_age))
 
 
 def token_needs_renewal(token):
     """True for a valid admin token issued more than TOKEN_RENEW_AFTER ago."""
-    if not token:
+    if not verify_token(token):
         return False
     try:
         data, issued = _serializer().loads(token, max_age=TOKEN_MAX_AGE, return_timestamp=True)
